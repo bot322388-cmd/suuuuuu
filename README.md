@@ -55,6 +55,18 @@ SMTP variables (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS
 
 Use `npm start` as the production start command. The server listens on the `PORT` supplied by the host and binds to `0.0.0.0` by default. Configure all required environment variables, a persistent writable `STORAGE_DIR`, MongoDB network access, and HTTPS. On Railway, mount a volume at `/app/storage` and set `STORAGE_DIR=/app/storage`.
 
+### Fixing `Set SESSION_SECRET to a strong random value`
+
+This message means the hosting service did not provide `SESSION_SECRET` to the app. Generate a unique value on your computer with:
+
+```sh
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+```
+
+Copy the output into the hosting service's environment variables as `SESSION_SECRET` (for Railway, use the service's **Variables** settings), then redeploy or restart the service. Do not commit the generated value or put it in a public repository. Do not use the placeholder from `.env.example`.
+
+If startup then reports another missing variable, add the remaining required values listed above, especially `MONGODB_URI`, `CLEAR_DB_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `STORAGE_DIR`. The app reports missing required variables one at a time as it starts.
+
 ## Project data
 
 - Public pages and images: `frontend/`
