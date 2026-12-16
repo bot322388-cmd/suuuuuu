@@ -1,14 +1,17 @@
+<%# EJS template for admin dashboard overview. %>
 <!DOCTYPE html>
 <html lang="en">
 
 <head>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>
     <%= title %>
   </title>
   <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20260227a" />
-  <link rel="stylesheet" href="/css/style.css?v=20260930dashboard18" />
+  <link rel="stylesheet" href="/css/style.css?v=responsive20261209a" />
 </head>
 
 <body class="admin-single-tab-ready admin-dashboard-page">
@@ -35,10 +38,9 @@
         <section class="admin-content slide-up premium-admin-content">
           <header class="admin-page-head glass-card premium-page-head dashboard-premium-head">
             <div class="dashboard-head-copy">
-              <p class="admin-head-kicker">Control Center</p>
-              <h1>Dashboard</h1>
-              <p class="admin-page-subtitle">A clear view of results, public controls, and the work that needs
-                attention.</p>
+              <p class="admin-head-kicker">Kankai Secondary School - Admin Workspace</p>
+              <h1>School operations<br class="dashboard-title-break" /> at a glance</h1>
+              <p class="admin-page-subtitle">Your results, student services, and public website controls in one clear workspace.</p>
               <div class="dashboard-head-pills">
                 <span class="dashboard-head-pill">Secure admin session</span>
                 <span class="dashboard-head-pill">
@@ -48,6 +50,10 @@
                 <span class="dashboard-head-pill">
                   <%= totalResults ? `${totalResults} records ready` : 'Ready for first entry' %>
                 </span>
+              </div>
+              <div class="dashboard-hero-actions">
+                <a href="/admin/marks" class="btn-primary">Enter marks</a>
+                <a href="/admin/students" class="btn-ghost">Manage students</a>
               </div>
             </div>
             <div class="admin-page-metrics dashboard-page-metrics">
@@ -78,6 +84,59 @@
             </div>
             <% } %>
 
+              <div class="stats-grid premium-stats-grid dashboard-stats-grid">
+                <article class="glass-card stat-card premium-stat-card glow-on-hover">
+                  <p>Total Results</p>
+                  <h2>
+                    <%= totalResults %>
+                  </h2>
+                  <span class="dashboard-stat-note">Every saved marksheet currently in the system.</span>
+                </article>
+                <article class="glass-card stat-card premium-stat-card">
+                  <p>Latest Batch</p>
+                  <h2>
+                    <%= latestResults.length ? latestResults[0].class : 'N/A' %>
+                  </h2>
+                  <span class="dashboard-stat-note">Most recent class inside your latest result set.</span>
+                </article>
+                <article class="glass-card stat-card premium-stat-card">
+                  <p>Recent Entries</p>
+                  <h2>
+                    <%= latestResults.length %>
+                  </h2>
+                  <span class="dashboard-stat-note">Results visible in this dashboard preview panel.</span>
+                </article>
+                <article class="glass-card stat-card premium-stat-card">
+                  <p>Live Controls</p>
+                  <h2>
+                    <%= liveControlCount %>/3
+                  </h2>
+                  <span class="dashboard-stat-note">Public portal and homepage announcements enabled now.</span>
+                </article>
+              </div>
+
+              <section class="glass-card dashboard-storage-card" aria-labelledby="mongodb-storage-title">
+                <div class="dashboard-storage-copy">
+                  <p class="dashboard-card-kicker">Database Capacity</p>
+                  <h2 id="mongodb-storage-title">MongoDB Storage</h2>
+                  <% if (mongodbStorage) { %>
+                    <p><strong><%= mongodbStorage.remainingLabel %></strong> estimated remaining of <%= mongodbStorage.limitLabel %></p>
+                    <div class="dashboard-storage-bar <%= mongodbStorage.levelClass %>" role="progressbar" aria-label="MongoDB storage used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<%= mongodbStorage.usedPercentDisplay %>">
+                      <span style="width: <%= mongodbStorage.usedPercent.toFixed(2) %>%"></span>
+                    </div>
+                    <small><%= mongodbStorage.usedLabel %> used · <%= mongodbStorage.usedPercentDisplay %>% used</small>
+                  <% } else { %>
+                    <p>Storage usage is currently unavailable.</p>
+                  <% } %>
+                </div>
+                <% if (mongodbStorage) { %>
+                  <div class="dashboard-storage-remaining">
+                    <span>Estimated space left</span>
+                    <strong><%= mongodbStorage.remainingPercentDisplay %>%</strong>
+                  </div>
+                <% } %>
+              </section>
+
               <section class="dashboard-shell-grid">
                 <article class="glass-card dashboard-command-center">
                   <div class="dashboard-card-head">
@@ -91,11 +150,11 @@
                   </div>
 
                   <div class="dashboard-action-grid">
-                    <a href="/admin/add-result" class="dashboard-action-card is-primary">
-                      <span class="dashboard-action-tag">Create</span>
-                      <strong>Add New Result</strong>
-                      <p>Open the result entry form and publish a new record quickly.</p>
-                      <span class="dashboard-action-foot">Direct entry path</span>
+                    <a href="/admin/marks" class="dashboard-action-card is-primary">
+                      <span class="dashboard-action-tag">Marks</span>
+                      <strong>Enter Student Marks</strong>
+                      <p>Choose a class, section, examination, and subject to record marks.</p>
+                      <span class="dashboard-action-foot">Marks Management</span>
                     </a>
 
                     <a href="/admin/view-results" class="dashboard-action-card is-secondary">
@@ -193,6 +252,8 @@
                     <% } %>
                 </article>
               </section>
+
+
 
               <section class="dashboard-control-grid">
                 <section class="glass-card popup-settings-section dashboard-portal-card">
@@ -339,145 +400,13 @@
                 </section>
               </section>
 
-              <section class="glass-card popup-settings-section dashboard-principal-message-card">
-                <div class="popup-settings-head">
-                  <div>
-                    <p class="popup-settings-kicker">Public Content</p>
-                    <h3>Principal Messages</h3>
-                    <p class="popup-settings-subtitle">Update the homepage principal message and all message sections on
-                      the principal page.</p>
-                  </div>
-                  <span class="popup-settings-chip">Homepage + Principal Page</span>
-                </div>
-                <div class="popup-control-actions">
-                  <a href="/admin/principal" class="btn-primary">Manage Principal Messages</a>
-                </div>
-              </section>
 
-              <div class="stats-grid premium-stats-grid dashboard-stats-grid">
-                <article class="glass-card stat-card premium-stat-card glow-on-hover">
-                  <p>Total Results</p>
-                  <h2>
-                    <%= totalResults %>
-                  </h2>
-                  <span class="dashboard-stat-note">Every saved marksheet currently in the system.</span>
-                </article>
-                <article class="glass-card stat-card premium-stat-card">
-                  <p>Latest Batch</p>
-                  <h2>
-                    <%= latestResults.length ? latestResults[0].class : 'N/A' %>
-                  </h2>
-                  <span class="dashboard-stat-note">Most recent class inside your latest result set.</span>
-                </article>
-                <article class="glass-card stat-card premium-stat-card">
-                  <p>Recent Entries</p>
-                  <h2>
-                    <%= latestResults.length %>
-                  </h2>
-                  <span class="dashboard-stat-note">Results visible in this dashboard preview panel.</span>
-                </article>
-                <article class="glass-card stat-card premium-stat-card">
-                  <p>Live Controls</p>
-                  <h2>
-                    <%= liveControlCount %>/3
-                  </h2>
-                  <span class="dashboard-stat-note">Public portal and homepage announcements enabled now.</span>
-                </article>
-              </div>
 
-              <section class="glass-card premium-table-card dashboard-table-card">
-                <div class="managed-table-head dashboard-table-head">
-                  <div>
-                    <p class="dashboard-card-kicker">Monitoring</p>
-                    <h3>Recently Added Results</h3>
-                    <p class="dashboard-card-subtitle">Keep an eye on the newest records before publishing updates or
-                      exporting the full dataset.</p>
-                  </div>
-                  <% const defaultLatestLimit=4; %>
-                    <% const expandedLatestLimit=50; %>
-                      <% const isExpanded=latestLimit> defaultLatestLimit; %>
-                        <% const nextLimit=isExpanded ? defaultLatestLimit : expandedLatestLimit; %>
-                          <% const showMore=!isExpanded && totalResults> latestLimit; %>
-                            <div class="managed-table-actions dashboard-table-actions">
-                              <span>Latest <%= latestResults.length %> of <%= totalResults %> records</span>
-                              <% if (latestResults.length> 0) { %>
-                                <label class="dashboard-results-search">
-                                  <span class="sr-only">Search recent results</span>
-                                  <input type="search" data-dashboard-results-search placeholder="Search name or symbol"
-                                    autocomplete="off" />
-                                </label>
-                                <% } %>
-                                  <% if (showMore) { %>
-                                    <a class="btn-ghost btn-small" href="/admin/dashboard?latest=<%= nextLimit %>">Show
-                                      more</a>
-                                    <% } else if (isExpanded) { %>
-                                      <a class="btn-ghost btn-small"
-                                        href="/admin/dashboard?latest=<%= nextLimit %>">Show less</a>
-                                      <% } %>
-                            </div>
-                </div>
-                <% if (latestResults.length===0) { %>
-                  <p class="empty-state">No records found yet.</p>
-                  <% } else { %>
-                    <div class="table-wrap">
-                      <table data-dashboard-results-table>
-                        <thead>
-                          <tr>
-                            <th>Symbol</th>
-                            <th>Name</th>
-                            <th>Class</th>
-                            <th>Section</th>
-                            <th>GPA</th>
-                            <th>Result</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          <% latestResults.forEach((item)=> { %>
-                            <% const failingGradeValues=new Set(['F', 'NG' ]); const
-                              hasFailingSubject=Array.isArray(item.subjects) && item.subjects.some((subject)=>
-                              failingGradeValues.has(String(subject.finalGrade || subject.grade ||
-                              '').trim().toUpperCase()));
-                              const overallGradeValue = String(item.overallGrade || '').trim().toUpperCase();
-                              const resultStatus = (overallGradeValue === 'NG' || overallGradeValue === 'F' ||
-                              hasFailingSubject)
-                              ? 'Fail'
-                              : 'Pass';
-                              const overallGpaValue = Number(item.overallGPA);
-                              const overallGpaDisplay = resultStatus === 'Fail'
-                              ? 'NG'
-                              : (Number.isFinite(overallGpaValue) ? overallGpaValue.toFixed(3) : String(item.overallGPA
-                              || '-'));
-                              %>
-                              <tr>
-                                <td>
-                                  <%= item.symbolNumber %>
-                                </td>
-                                <td>
-                                  <%= item.studentName %>
-                                </td>
-                                <td>
-                                  <%= item.class %>
-                                </td>
-                                <td>
-                                  <%= item.section || '-' %>
-                                </td>
-                                <td>
-                                  <%= overallGpaDisplay %>
-                                </td>
-                                <td>
-                                  <%= resultStatus %>
-                                </td>
-                              </tr>
-                              <% }) %>
-                        </tbody>
-                      </table>
-                    </div>
-                    <% } %>
-              </section>
+
         </section>
     </main>
 
-    <script src="/js/script.js?v=20261001principalmessage1"></script>
+    <script src="/js/script.js?v=admin-popup20261202c"></script>
 </body>
 
 </html>

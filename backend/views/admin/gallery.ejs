@@ -1,3 +1,4 @@
+<%# EJS template for gallery media management. %>
 <%
   const totalAlbums = albums.length;
   const totalPhotos = albums.reduce((sum, album) => sum + album.photoCount, 0);
@@ -6,11 +7,13 @@
 <!DOCTYPE html>
 <html lang="en">
   <head>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title><%= title %></title>
     <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20260227a" />
-    <link rel="stylesheet" href="/css/style.css?v=20260930gallery23" />
+    <link rel="stylesheet" href="/css/style.css?v=responsive20261209a" />
   </head>
   <body class="admin-single-tab-ready">
     <main class="admin-layout fade-in">
@@ -244,7 +247,7 @@
       </section>
     </main>
 
-    <script src="/js/script.js?v=20260930gallery23"></script>
+    <script src="/js/script.js?v=admin-popup20261202c"></script>
   </body>
 </html>
 

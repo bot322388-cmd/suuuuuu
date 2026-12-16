@@ -1,3 +1,4 @@
+# Generates resized thumbnail images for gallery assets.
 param(
   [string]$Root = "frontend/photos",
   [int]$MaxLongEdge = 640,

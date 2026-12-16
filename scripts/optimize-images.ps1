@@ -1,3 +1,4 @@
+# Optimizes supported image assets for website delivery.
 param(
   [string]$Root = "frontend/photos",
   [int]$MaxLongEdge = 1600,

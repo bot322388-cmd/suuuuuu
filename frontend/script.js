@@ -1,3 +1,4 @@
+// Shared browser interactions and API integrations for the public school pages.
 (function () {
   const STORAGE_KEY = "kankai-site-config";
 
@@ -316,14 +317,16 @@
     return request;
   }
 
-  function fetchPublicNotices(limit = 12) {
+  function fetchPublicNotices(limit = 12, year = "") {
     const safeLimit = Math.min(Math.max(Number(limit) || 6, 1), 50);
-    const requestKey = String(safeLimit);
+    const safeYear = /^\d{4}$/.test(String(year)) ? String(year) : "";
+    const requestKey = `${safeLimit}:${safeYear}`;
     if (publicNoticeRequests.has(requestKey)) {
       return publicNoticeRequests.get(requestKey);
     }
 
-    const request = fetch(`/api/notices?limit=${safeLimit}`, { cache: "no-store" })
+    const requestUrl = `/api/notices?limit=${safeLimit}${safeYear ? `&year=${safeYear}` : ""}`;
+    const request = fetch(requestUrl, { cache: "no-store" })
       .then((res) => {
         if (!res.ok) {
           throw new Error(`Request failed for /api/notices?limit=${safeLimit}`);
@@ -336,6 +339,51 @@
     return request.finally(() => {
       publicNoticeRequests.delete(requestKey);
     });
+  }
+
+  function initSchoolInfo() {
+    const nodes = Array.from(document.querySelectorAll("[data-school-info]"));
+    if (!nodes.length) return;
+    fetch("/api/school-info", { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : null)
+      .then((info) => {
+        if (!info || typeof info !== "object") return;
+        nodes.forEach((node) => {
+          const key = node.getAttribute("data-school-info");
+          if (!key || !(key in info)) return;
+          const value = String(info[key] || "").trim();
+          if (key === "admissionSession" && !value) {
+            node.hidden = true;
+            return;
+          }
+          if (!value) return;
+          const prefix = node.getAttribute("data-school-prefix") || "";
+          const suffix = node.getAttribute("data-school-suffix") || "";
+          node.textContent = `${prefix}${value}${suffix}`;
+          const anchor = node instanceof HTMLAnchorElement ? node : node.closest("a");
+          if (anchor instanceof HTMLAnchorElement) {
+            if (key === "email") anchor.href = `mailto:${value}`;
+            if (key === "schoolPhone" || key === "principalPhone") {
+              anchor.href = `tel:${value.replace(/[^+\d]/g, "")}`;
+            }
+            if (key === "address" && anchor.href.includes("google.com/maps")) {
+              anchor.href = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(value)}`;
+            }
+          }
+        });
+        document.querySelectorAll('iframe[title="School Location Map"]').forEach((frame) => {
+          if (info.address) frame.src = `https://www.google.com/maps?q=${encodeURIComponent(info.address)}&z=17&output=embed`;
+        });
+        document.querySelectorAll("[data-school-href]").forEach((anchor) => {
+          const key = anchor.getAttribute("data-school-href");
+          const value = String(info[key] || "").trim();
+          if (key === "email" && value) anchor.href = `mailto:${value}`;
+          if ((key === "schoolPhone" || key === "principalPhone") && value) {
+            anchor.href = `tel:${value.replace(/[^+\d]/g, "")}`;
+          }
+        });
+      })
+      .catch(() => {});
   }
 
   function completeHomepagePopupFlow(hadPopup = false) {
@@ -1435,6 +1483,7 @@
           return {
             title,
             message: "",
+            imagePath: "",
             publishedOn: "",
             pinned: false,
             linkLabel: "View Notice",
@@ -1455,6 +1504,7 @@
         return {
           title,
           message: String(item.message || "").trim(),
+          imagePath: String(item.imagePath || "").trim(),
           publishedOn: String(item.publishedOn || "").trim(),
           pinned: Boolean(item.pinned),
           linkLabel: String(item.linkLabel || "").trim() || (linkUrl ? "Read Notice" : ""),
@@ -1528,44 +1578,86 @@
   }
 
   function createNoticeBoardCard(item) {
-    const article = document.createElement("article");
-    article.className = "notice-board-card";
+    if (!item.imagePath) {
+      const article = document.createElement("article");
+      article.className = "notice-board-card notice-board-card-text-only";
+
+      const meta = document.createElement("div");
+      meta.className = "notice-board-card-meta";
+      const dateBadge = document.createElement("span");
+      dateBadge.className = "notice-board-badge";
+      dateBadge.textContent = formatNoticeDate(item.publishedOn) || "School Notice";
+      meta.appendChild(dateBadge);
+      if (item.pinned) {
+        const pinBadge = document.createElement("span");
+        pinBadge.className = "notice-board-badge notice-board-badge-pin";
+        pinBadge.textContent = "Pinned";
+        meta.appendChild(pinBadge);
+      }
+
+      const title = document.createElement("h3");
+      title.textContent = item.title;
+      const message = document.createElement("p");
+      message.className = "notice-board-message";
+      message.textContent = item.message || "Please contact the school office for full details.";
+      article.append(meta, title, message);
+
+      if (item.linkUrl) {
+        const actions = document.createElement("div");
+        actions.className = "notice-board-card-actions";
+        const link = buildNoticeLink(item, "notice-board-card-link");
+        link.textContent = item.linkLabel || "Read Notice";
+        actions.appendChild(link);
+        article.appendChild(actions);
+      }
+      return article;
+    }
+
+    const article = document.createElement("button");
+    article.type = "button";
+    article.className = "notice-board-card notice-board-tile";
+    article.setAttribute("aria-label", `Open notice: ${item.title}`);
     if (item.pinned) {
       article.classList.add("is-pinned");
     }
 
-    const meta = document.createElement("div");
+    const imageWrap = document.createElement("span");
+    imageWrap.className = "notice-board-image-wrap";
+    const image = document.createElement("img");
+    image.className = "notice-board-card-image";
+    image.src = item.imagePath;
+    image.alt = "";
+    image.loading = "lazy";
+    image.decoding = "async";
+    image.addEventListener("error", () => {
+      const fallbackCard = createNoticeBoardCard({ ...item, imagePath: "" });
+      fallbackCard.classList.add("is-visible");
+      article.replaceWith(fallbackCard);
+    }, { once: true });
+    const detail = document.createElement("span");
+    detail.className = "notice-board-tile-detail";
+    const meta = document.createElement("span");
     meta.className = "notice-board-card-meta";
-
-    const dateBadge = document.createElement("span");
-    dateBadge.className = "notice-board-badge";
-    dateBadge.textContent = formatNoticeDate(item.publishedOn) || "School Notice";
-    meta.appendChild(dateBadge);
-
+    const date = document.createElement("span");
+    date.className = "notice-board-badge";
+    date.textContent = formatNoticeDate(item.publishedOn) || "School Notice";
+    meta.appendChild(date);
     if (item.pinned) {
-      const pinBadge = document.createElement("span");
-      pinBadge.className = "notice-board-badge notice-board-badge-pin";
-      pinBadge.textContent = "Pinned";
-      meta.appendChild(pinBadge);
+      const pin = document.createElement("span");
+      pin.className = "notice-board-badge notice-board-badge-pin";
+      pin.textContent = "Pinned";
+      meta.appendChild(pin);
     }
-
-    const title = document.createElement("h3");
+    const title = document.createElement("strong");
+    title.className = "notice-board-tile-title";
     title.textContent = item.title;
-
-    const message = document.createElement("p");
-    message.className = "notice-board-message";
-    message.textContent = item.message || "Please contact the school office for full details.";
-
-    article.append(meta, title, message);
-
-    if (item.linkUrl) {
-      const actions = document.createElement("div");
-      actions.className = "notice-board-card-actions";
-      const link = buildNoticeLink(item, "notice-board-card-link");
-      link.textContent = item.linkLabel || "Read Notice";
-      actions.appendChild(link);
-      article.appendChild(actions);
-    }
+    const message = document.createElement("span");
+    message.className = "notice-board-tile-message";
+    message.textContent = item.message || "Open the notice for full details.";
+    imageWrap.appendChild(image);
+    detail.append(meta, title, message);
+    article.classList.add("has-image");
+    article.append(imageWrap, detail);
 
     return article;
   }
@@ -1577,26 +1669,207 @@
     const emptyState = document.querySelector("[data-notice-board-empty]");
     const notices = normalizeNoticeItems(noticeItems);
     const searchInput = document.querySelector("[data-notice-search]");
+    const searchClear = document.querySelector("[data-notice-search-clear]");
+    const dialog = document.querySelector("[data-notice-detail-dialog]");
+    const dialogImageWrap = dialog && dialog.querySelector("[data-notice-detail-image-wrap]");
+    const dialogImage = dialog && dialog.querySelector("[data-notice-detail-image]");
+    const dialogMeta = dialog && dialog.querySelector("[data-notice-detail-meta]");
+    const dialogTitle = dialog && dialog.querySelector("[data-notice-detail-title]");
+    const dialogMessage = dialog && dialog.querySelector("[data-notice-detail-message]");
+    const dialogActions = dialog && dialog.querySelector("[data-notice-detail-actions]");
+    const dialogClose = dialog && dialog.querySelector("[data-notice-detail-close]");
+    const previousButton = dialog && dialog.querySelector("[data-notice-previous]");
+    const nextButton = dialog && dialog.querySelector("[data-notice-next]");
+    const zoomInButton = dialog && dialog.querySelector("[data-notice-zoom-in]");
+    const zoomOutButton = dialog && dialog.querySelector("[data-notice-zoom-out]");
+    const zoomResetButton = dialog && dialog.querySelector("[data-notice-zoom-reset]");
+    const resultCount = document.querySelector("[data-notice-result-count]");
+    let displayedNotices = notices;
+    let currentIndex = -1;
+    let zoom = 1;
 
-    function render(query = "") {
+    function openNotice(item) {
+      if (
+        !(dialog instanceof HTMLDialogElement) ||
+        !(dialogTitle instanceof HTMLElement) ||
+        !(dialogMessage instanceof HTMLElement) ||
+        !(dialogMeta instanceof HTMLElement) ||
+        !(dialogActions instanceof HTMLElement)
+      ) {
+        return;
+      }
+
+      dialogTitle.textContent = item.title;
+      currentIndex = displayedNotices.indexOf(item);
+      dialogMessage.textContent = item.message || "Please contact the school office for full details.";
+      dialogMeta.textContent = [
+        formatNoticeDate(item.publishedOn) || "School Notice",
+        item.pinned ? "Pinned" : ""
+      ].filter(Boolean).join(" · ");
+
+      dialogActions.innerHTML = "";
+      if (item.linkUrl) {
+        const link = buildNoticeLink(item, "notice-board-card-link");
+        link.textContent = item.linkLabel || "Read Notice";
+        dialogActions.appendChild(link);
+      }
+
+      if (dialogImage instanceof HTMLImageElement && dialogImageWrap instanceof HTMLElement && item.imagePath) {
+        zoom = 1;
+        dialogImage.style.transform = "scale(1)";
+        dialogImageWrap.hidden = false;
+        dialogImage.src = item.imagePath;
+        dialogImage.alt = item.title;
+        dialogImage.onerror = () => {
+          dialogImageWrap.hidden = true;
+          dialogImage.removeAttribute("src");
+        };
+      } else if (dialogImage instanceof HTMLImageElement && dialogImageWrap instanceof HTMLElement) {
+        dialogImageWrap.hidden = true;
+        dialogImage.removeAttribute("src");
+      }
+
+      if (previousButton instanceof HTMLButtonElement) previousButton.disabled = currentIndex <= 0;
+      if (nextButton instanceof HTMLButtonElement) nextButton.disabled = currentIndex < 0 || currentIndex >= displayedNotices.length - 1;
+
+      if (!dialog.open) {
+        dialog.showModal();
+        dialogClose?.focus();
+      }
+    }
+
+    function moveNotice(direction) {
+      const nextIndex = currentIndex + direction;
+      if (nextIndex >= 0 && nextIndex < displayedNotices.length) openNotice(displayedNotices[nextIndex]);
+    }
+
+    function setZoom(nextZoom) {
+      zoom = Math.min(2.5, Math.max(1, nextZoom));
+      if (dialogImage instanceof HTMLImageElement) dialogImage.style.transform = `scale(${zoom})`;
+      if (zoomResetButton instanceof HTMLButtonElement) zoomResetButton.textContent = `${Math.round(zoom * 100)}%`;
+    }
+
+    if (dialog instanceof HTMLDialogElement && !dialog.dataset.noticeDialogReady) {
+      dialog.dataset.noticeDialogReady = "true";
+      if (dialogClose instanceof HTMLButtonElement) {
+        dialogClose.addEventListener("click", () => dialog.close());
+      }
+      previousButton?.addEventListener("click", () => moveNotice(-1));
+      nextButton?.addEventListener("click", () => moveNotice(1));
+      zoomInButton?.addEventListener("click", () => setZoom(zoom + 0.25));
+      zoomOutButton?.addEventListener("click", () => setZoom(zoom - 0.25));
+      zoomResetButton?.addEventListener("click", () => setZoom(1));
+      dialog.addEventListener("click", (event) => {
+        if (event.target === dialog) dialog.close();
+      });
+      dialog.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowLeft") { event.preventDefault(); moveNotice(-1); }
+        if (event.key === "ArrowRight") { event.preventDefault(); moveNotice(1); }
+      });
+    }
+
+    function render(query = "", filter = grid.dataset.noticeFilter || "all") {
       const normalizedQuery = String(query).trim().toLowerCase();
       const filteredNotices = normalizedQuery
         ? notices.filter((item) => `${item.title} ${item.message}`.toLowerCase().includes(normalizedQuery))
         : notices;
+      displayedNotices = filteredNotices.filter((item) => {
+        if (filter === "pinned") return item.pinned;
+        if (String(filter).startsWith("year:")) return item.publishedOn.startsWith(String(filter).slice(5));
+        return true;
+      });
       grid.innerHTML = "";
-      if (emptyState) emptyState.hidden = Boolean(filteredNotices.length);
-      filteredNotices.forEach((item, index) => {
+      if (emptyState) emptyState.hidden = Boolean(displayedNotices.length);
+      if (resultCount) resultCount.textContent = `${displayedNotices.length} ${displayedNotices.length === 1 ? "notice" : "notices"}`;
+      displayedNotices.forEach((item, index) => {
         const card = createNoticeBoardCard(item);
+        if (card instanceof HTMLButtonElement) {
+          card.addEventListener("click", () => openNotice(item));
+        }
         card.style.setProperty("--notice-stagger", `${index * 72}ms`);
         grid.appendChild(card);
         window.requestAnimationFrame(() => card.classList.add("is-visible"));
       });
     }
 
+    const yearFilterHost = document.querySelector("[data-notice-year-filters]");
+    if (yearFilterHost) {
+      const years = Array.isArray(window.kankaiNoticeYears)
+        ? window.kankaiNoticeYears
+        : [...new Set(notices.map((item) => item.publishedOn.slice(0, 4)).filter((year) => /^\d{4}$/.test(year)))].sort().reverse();
+      yearFilterHost.replaceChildren();
+      years.forEach((year) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "notice-board-filter-chip";
+        button.textContent = year;
+        button.dataset.noticeYear = year;
+        button.setAttribute("aria-pressed", "false");
+        button.addEventListener("click", () => {
+          const filter = `year:${year}`;
+          grid.dataset.noticeFilter = filter;
+          grid.dataset.archiveYearFilter = "true";
+          document.querySelectorAll("[data-notice-filter]").forEach((chip) => {
+            chip.classList.remove("is-active");
+            chip.setAttribute("aria-pressed", "false");
+          });
+          yearFilterHost.querySelectorAll("[data-notice-year]").forEach((chip) => {
+            const active = chip === button;
+            chip.classList.toggle("is-active", active);
+            chip.setAttribute("aria-pressed", String(active));
+          });
+          fetchPublicNotices(50, year).then((yearNotices) => {
+            renderNoticeBoardPage(yearNotices);
+            grid.dataset.noticeFilter = filter;
+            const selectedYearButton = yearFilterHost.querySelector(`[data-notice-year="${year}"]`);
+            selectedYearButton?.classList.add("is-active");
+            selectedYearButton?.setAttribute("aria-pressed", "true");
+          });
+        });
+        yearFilterHost.appendChild(button);
+      });
+    }
+
     if (searchInput instanceof HTMLInputElement && !searchInput.dataset.searchReady) {
       searchInput.dataset.searchReady = "true";
-      searchInput.addEventListener("input", () => render(searchInput.value));
+      searchInput.addEventListener("input", () => {
+        if (searchClear instanceof HTMLButtonElement) searchClear.hidden = !searchInput.value;
+        render(searchInput.value);
+      });
     }
+    if (searchClear instanceof HTMLButtonElement && !searchClear.dataset.searchReady) {
+      searchClear.dataset.searchReady = "true";
+      searchClear.addEventListener("click", () => {
+        if (!(searchInput instanceof HTMLInputElement)) return;
+        searchInput.value = "";
+        searchClear.hidden = true;
+        render();
+        searchInput.focus();
+      });
+    }
+    document.querySelectorAll("[data-notice-filter]").forEach((button) => {
+      if (button.dataset.filterReady) return;
+      button.dataset.filterReady = "true";
+      button.addEventListener("click", () => {
+        const filter = button.getAttribute("data-notice-filter") || "all";
+        grid.dataset.noticeFilter = filter;
+        document.querySelectorAll("[data-notice-filter]").forEach((chip) => {
+          const active = chip === button;
+          chip.classList.toggle("is-active", active);
+          chip.setAttribute("aria-pressed", String(active));
+        });
+        document.querySelectorAll("[data-notice-year]").forEach((chip) => {
+          chip.classList.remove("is-active");
+          chip.setAttribute("aria-pressed", "false");
+        });
+        if (filter === "all" && grid.dataset.archiveYearFilter === "true") {
+          grid.dataset.archiveYearFilter = "false";
+          fetchPublicNotices(50).then((allNotices) => renderNoticeBoardPage(allNotices));
+        } else {
+          render(searchInput instanceof HTMLInputElement ? searchInput.value : "", filter);
+        }
+      });
+    });
     render(searchInput instanceof HTMLInputElement ? searchInput.value : "");
   }
 
@@ -1612,7 +1885,15 @@
     }
 
     if (document.querySelector("[data-notice-board-grid]")) {
-      fetchPublicNotices(40).then((notices) => {
+      const grid = document.querySelector("[data-notice-board-grid]");
+      if (grid instanceof HTMLElement) {
+        grid.innerHTML = Array.from({ length: 6 }, () => '<div class="notice-board-card notice-board-card-loading" aria-hidden="true"><span></span><span></span></div>').join("");
+      }
+      Promise.all([
+        fetchPublicNotices(50),
+        fetch("/api/notices/years", { cache: "no-store" }).then((response) => response.ok ? response.json() : []).catch(() => [])
+      ]).then(([notices, years]) => {
+        window.kankaiNoticeYears = Array.isArray(years) ? years : [];
         renderNoticeBoardPage(notices);
       });
     }
@@ -3029,8 +3310,6 @@
   }
 
   function initMobileWelcomeAnimation() {
-    if (isConstrainedDevice()) return;
-
     let welcome = document.querySelector(".hero-mobile-welcome");
     if (!welcome) {
       const heroCopy = document.querySelector(".hero-copy");
@@ -3066,13 +3345,11 @@
       if (welcome.dataset.welcomeStarted === "true") return;
       welcome.dataset.welcomeStarted = "true";
       updateWelcomeOffsets();
-      if (body && body.classList.contains("home-page") && body.classList.contains("home-hero")) {
-        body.classList.add("mobile-welcome-ready");
-      }
       const choice = variants[Math.floor(Math.random() * variants.length)];
       variants.forEach((cls) => welcome.classList.remove(cls));
       void welcome.offsetWidth;
       requestAnimationFrame(() => {
+        welcome.classList.remove("is-loading");
         welcome.classList.add(choice);
       });
       if (body && body.classList.contains("home-page") && body.classList.contains("home-hero")) {
@@ -3088,14 +3365,9 @@
     }
 
     function queueAnimationStart() {
-      if (isIndexHomePage()) {
-        whenHomepagePopupFlowComplete(({ hadPopup }) => {
-          window.setTimeout(startAnimation, hadPopup ? 180 : 40);
-        });
-        return;
-      }
-
-      window.setTimeout(startAnimation, 420);
+      // The hero greeting must be visible on every mobile visit; don't wait for
+      // optional homepage popup work before starting its entrance animation.
+      window.setTimeout(startAnimation, 650);
     }
 
     if (document.readyState === "complete") {
@@ -5025,48 +5297,39 @@
   }
 
   function initFacebookEmbeds() {
-    const frames = Array.from(
-      document.querySelectorAll(".fb-card iframe, .contactx-fb-card iframe")
-    );
+    const frames = Array.from(document.querySelectorAll(".fb-card iframe, .contactx-fb-card iframe"));
     if (!frames.length) return;
 
     function updateFrame(frame) {
       const wrapper = frame.closest(".fb-card, .contactx-fb-card");
       if (!wrapper) return;
-      const width = Math.max(280, Math.min(500, Math.round(wrapper.clientWidth)));
-      const height = Math.max(360, Math.round(width * 1.1));
-      if (frame.dataset.fbWidth === String(width) && frame.dataset.fbHeight === String(height)) {
-        return;
-      }
-      const rawSrc = frame.dataset.fbSrc || frame.getAttribute("src");
-      if (!rawSrc) return;
-      frame.dataset.fbSrc = rawSrc;
+      const styles = window.getComputedStyle(wrapper);
+      const horizontalPadding = parseFloat(styles.paddingLeft) + parseFloat(styles.paddingRight);
+      const width = Math.max(280, Math.min(500, Math.round(wrapper.clientWidth - horizontalPadding)));
+      const height = 420;
+      if (frame.dataset.fbWidth === String(width) && frame.dataset.fbHeight === String(height)) return;
+      const source = frame.dataset.fbSrc || frame.getAttribute("src");
+      if (!source) return;
+      frame.dataset.fbSrc = source;
       try {
-        const url = new URL(rawSrc);
+        const url = new URL(source);
         url.searchParams.set("width", String(width));
         url.searchParams.set("height", String(height));
         frame.setAttribute("src", url.toString());
         frame.dataset.fbWidth = String(width);
         frame.dataset.fbHeight = String(height);
-      } catch (error) {
-        // Ignore invalid URLs.
+      } catch {
+        // Keep the original embed URL if it cannot be parsed.
       }
     }
 
-    function syncAllFrames() {
-      frames.forEach(updateFrame);
-    }
-
-    syncAllFrames();
+    function syncFrames() { frames.forEach(updateFrame); }
+    syncFrames();
     let resizeTimer;
-    window.addEventListener(
-      "resize",
-      () => {
-        window.clearTimeout(resizeTimer);
-        resizeTimer = window.setTimeout(syncAllFrames, 180);
-      },
-      { passive: true }
-    );
+    window.addEventListener("resize", () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(syncFrames, 180);
+    }, { passive: true });
   }
 
   function initPrincipalProfile() {
@@ -5648,10 +5911,32 @@
         .filter((teacher) => teacher.section === "management")
         .sort((left, right) => getManagementCommitteeOrder(left) - getManagementCommitteeOrder(right));
       const admin = teachersWithDept
-        .filter((teacher) => teacher.section === "administrative")
-        .sort((left, right) => getAdministrativeStaffOrder(left) - getAdministrativeStaffOrder(right));
+        .filter((teacher) =>
+          teacher.section === "administrative" ||
+          (Array.isArray(teacher.additionalSections) && teacher.additionalSections.includes("administrative"))
+        )
+        .sort((left, right) => {
+          const leftOrder = Number(
+            left.section === "administrative" ? left.departmentOrder : left.administrativeOrder
+          );
+          const rightOrder = Number(
+            right.section === "administrative" ? right.departmentOrder : right.administrativeOrder
+          );
+          const leftHasOrder = Number.isFinite(leftOrder) && leftOrder > 0;
+          const rightHasOrder = Number.isFinite(rightOrder) && rightOrder > 0;
+
+          if (leftHasOrder && rightHasOrder && leftOrder !== rightOrder) {
+            return leftOrder - rightOrder;
+          }
+          if (leftHasOrder !== rightHasOrder) {
+            return leftHasOrder ? -1 : 1;
+          }
+          return getAdministrativeStaffOrder(left) - getAdministrativeStaffOrder(right);
+        });
       const faculty = teachersWithDept.filter(
-        (teacher) => teacher.section === "faculty" || (teacher.section === "administrative" && teacher.academicDepartment)
+        (teacher) =>
+          teacher.section === "faculty" ||
+          (teacher.section === "administrative" && teacher.academicDepartment)
       );
 
       const groups = new Map();
@@ -5694,8 +5979,16 @@
       let firstFaculty = true;
       groups.forEach((items, department) => {
         items.sort((left, right) => {
-          const leftOrder = Number(left.departmentOrder);
-          const rightOrder = Number(right.departmentOrder);
+          const leftOrder = Number(
+            left.section === "administrative" && left.facultyOrder
+              ? left.facultyOrder
+              : left.departmentOrder
+          );
+          const rightOrder = Number(
+            right.section === "administrative" && right.facultyOrder
+              ? right.facultyOrder
+              : right.departmentOrder
+          );
           const leftHasOrder = Number.isFinite(leftOrder) && leftOrder > 0;
           const rightHasOrder = Number.isFinite(rightOrder) && rightOrder > 0;
           if (leftHasOrder && rightHasOrder && leftOrder !== rightOrder) return leftOrder - rightOrder;
@@ -5830,6 +6123,7 @@
     initFormFileFeedback();
     initPageTransitions();
     initPublicPages(config);
+    initSchoolInfo();
     initAdmissionForm();
     initContactForm();
     initSimpleForms();
@@ -5845,6 +6139,7 @@
     initScrollReveal();
     initFacilitiesSectionNav();
     initPrincipalProfile();
+    initFacebookEmbeds();
     initTeacherSections();
     initResultPortalAccessControl();
     initIndexAnnouncementPopup();
@@ -5859,7 +6154,6 @@
     }, { timeout: 2200, fallbackDelay: 260, waitForLoad: true });
 
     scheduleNonCriticalTask(() => {
-      initFacebookEmbeds();
     }, { timeout: 1800, waitForLoad: true });
   });
 })();

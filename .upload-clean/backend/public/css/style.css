@@ -1,3 +1,4 @@
+/* Staged shared portal styles for public results and admin pages. */
 @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap');
 
 :root {
@@ -5496,6 +5497,20 @@ body.admin-single-tab-pending .admin-layout {
   color: rgba(219, 232, 247, 0.84);
   line-height: 1.55;
   max-width: 52ch;
+}
+
+.notice-admin-image-preview {
+  display: grid;
+  justify-items: start;
+  gap: 0.65rem;
+}
+
+.notice-admin-image-preview img {
+  display: block;
+  width: min(100%, 360px);
+  max-height: 220px;
+  border-radius: 12px;
+  object-fit: cover;
 }
 
 .notice-status-badges {
@@ -11349,6 +11364,20 @@ body.admin-single-tab-ready .teacher-admin-page .teacher-upload-card input {
   box-shadow: none !important;
 }
 
+body.admin-single-tab-ready .teacher-admin-page .teacher-form-inputs label[data-teacher-additional-section-field] > span {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+body.admin-single-tab-ready .teacher-admin-page .teacher-form-inputs label[data-teacher-additional-section-field] input[type="checkbox"] {
+  width: 18px !important;
+  min-width: 18px;
+  min-height: 18px !important;
+  margin: 0;
+  flex: 0 0 18px;
+}
+
 body.admin-single-tab-ready .teacher-admin-page .teacher-form-inputs input:focus,
 body.admin-single-tab-ready .teacher-admin-page .teacher-form-inputs select:focus,
 body.admin-single-tab-ready .teacher-admin-page .teacher-upload-card input:focus {
@@ -14909,4 +14938,123 @@ body.admin-single-tab-ready .principal-editor-savebar .btn-primary:hover {
   body.admin-single-tab-ready .principal-editor-field :is(input, textarea) {
     transition: none !important;
   }
+}
+
+/* Final desktop result navigation: match the school home navigation. */
+@media (min-width: 981px) {
+  body.result-home-page .topbar,
+  body.result-view-page .topbar { display: block !important; }
+
+  body.result-home-page .header,
+  body.result-view-page .header {
+    position: sticky !important;
+    top: 0 !important;
+    background: #fff !important;
+    border-bottom: 1px solid #d8e2ec !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  body.result-home-page .header .container.nav,
+  body.result-view-page .header .container.nav {
+    width: min(1400px, 96%) !important;
+    min-height: 74px !important;
+    margin-inline: auto !important;
+    justify-content: flex-start !important;
+    gap: 1rem !important;
+  }
+
+  body.result-home-page .brand,
+  body.result-view-page .brand {
+    --brand-logo-size: 50px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  body.result-home-page .brand-text,
+  body.result-view-page .brand-text {
+    color: #0a365d !important;
+    text-shadow: none !important;
+  }
+
+  body.result-home-page .links,
+  body.result-view-page .links {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 1rem !important;
+    margin-left: auto !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    white-space: nowrap !important;
+  }
+
+  body.result-home-page .links::before,
+  body.result-view-page .links::before,
+  body.result-home-page .links a::before,
+  body.result-view-page .links a::before,
+  body.result-home-page .header::before,
+  body.result-home-page .header::after,
+  body.result-view-page .header::before,
+  body.result-view-page .header::after,
+  body.result-home-page .brand::before,
+  body.result-home-page .brand::after,
+  body.result-view-page .brand::before,
+  body.result-view-page .brand::after {
+    content: none !important;
+    display: none !important;
+  }
+
+  body.result-home-page .links > a,
+  body.result-home-page .links > .nav-item > .nav-dropdown-toggle,
+  body.result-view-page .links > a,
+  body.result-view-page .links > .nav-item > .nav-dropdown-toggle {
+    display: inline-flex !important;
+    align-items: center !important;
+    min-height: 34px !important;
+    padding: 0 0 .2rem !important;
+    border: 0 !important;
+    border-bottom: 2px solid transparent !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    color: #194369 !important;
+    font-size: 1rem !important;
+    text-shadow: none !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+
+  body.result-home-page .links > a.active,
+  body.result-view-page .links > a.active {
+    border-bottom-color: #f0b429 !important;
+    background: transparent !important;
+    color: #0d4f87 !important;
+    box-shadow: none !important;
+  }
+}
+
+@media (min-width: 981px) and (max-width: 1240px) {
+  body.result-home-page .header .container.nav,
+  body.result-view-page .header .container.nav { width: calc(100% - 2rem) !important; }
+
+  body.result-home-page .brand-text,
+  body.result-view-page .brand-text { font-size: .92rem !important; }
+
+  body.result-home-page .links,
+  body.result-view-page .links { gap: .72rem !important; }
+
+  body.result-home-page .links > a,
+  body.result-home-page .links > .nav-item > .nav-dropdown-toggle,
+  body.result-view-page .links > a,
+  body.result-view-page .links > .nav-item > .nav-dropdown-toggle { font-size: .9rem !important; }
 }

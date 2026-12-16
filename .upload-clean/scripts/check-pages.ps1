@@ -1,3 +1,4 @@
+# Staged PowerShell utility: check pages.
 $routes = @(
   '/',
   '/about',

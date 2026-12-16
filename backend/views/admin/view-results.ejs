@@ -1,11 +1,14 @@
+<%# EJS template for stored student result management. %>
 <!DOCTYPE html>
 <html lang="en">
   <head>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title><%= title %></title>
   <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20260227a" />
-    <link rel="stylesheet" href="/css/style.css?v=20260930adminpremium17" />
+    <link rel="stylesheet" href="/css/style.css?v=responsive20261209a" />
   </head>
   <body class="admin-single-tab-ready">
     <main class="admin-layout fade-in">
@@ -35,7 +38,7 @@
         <% } %>
 
         <div class="admin-quick-actions">
-          <a href="/admin/add-result" class="btn-primary">+ Add Result</a>
+          <a href="/admin/marks" class="btn-primary">Marks Management</a>
           <a href="/admin/dashboard" class="btn-ghost">Back to Dashboard</a>
         </div>
 
@@ -72,7 +75,7 @@
                   const overallGpaValue = Number(item.overallGPA);
                   const overallGpaDisplay = shouldShowNg
                     ? 'NG'
-                    : (Number.isFinite(overallGpaValue) ? overallGpaValue.toFixed(3) : String(item.overallGPA || '-'));
+                    : (Number.isFinite(overallGpaValue) ? overallGpaValue.toFixed(2) : String(item.overallGPA || '-'));
                 %>
                 <tr>
                   <td><%= item.symbolNumber %></td>
@@ -92,7 +95,7 @@
       </section>
     </main>
 
-    <script src="/js/script.js?v=20260409adminux1"></script>
+    <script src="/js/script.js?v=admin-popup20261202c"></script>
   </body>
 </html>
 

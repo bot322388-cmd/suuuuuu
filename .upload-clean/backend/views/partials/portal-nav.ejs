@@ -1,6 +1,10 @@
+<%# Staged EJS template for portal nav. %>
 <div class="topbar no-print">
   <div class="container topbar-inner">
-    <div class="topbar-left">Email : kankaima75@gmail.com | Ph: 027-412005</div>
+    <div class="topbar-left">
+      <span class="topbar-contact-chip">Email : kankaima75@gmail.com</span>
+      <span class="topbar-contact-chip">Ph: 027-412005</span>
+    </div>
     <div class="topbar-social">
       <a href="https://www.facebook.com/kankaimavi" target="_blank" rel="noopener noreferrer">Facebook</a>
 
@@ -11,6 +15,11 @@
 
 <header class="header no-print">
   <div class="container nav">
+    <button class="apple-mobile-toggle" id="appleMobileToggle" type="button" aria-label="Open navigation menu"
+      aria-expanded="false" aria-controls="primary-nav">
+      <span></span>
+      <span></span>
+    </button>
     <a class="brand" href="/">
       <img class="brand-mark" src="/photos/logo-round.png" alt="Kankai Secondary School logo" />
       <span class="brand-text">Kankai Secondary School</span>
@@ -62,11 +71,5 @@
           <a href="/admissions" class="<%= currentPath === '/admissions' ? 'active' : '' %>">Admission</a>
           <a href="/contact" class="<%= currentPath === '/contact' ? 'active' : '' %>">Contact</a>
     </nav>
-    <button class="apple-mobile-toggle" id="appleMobileToggle" type="button" aria-label="Open navigation menu"
-      aria-expanded="false" aria-controls="primary-nav">
-      <span></span>
-      <span></span>
-      <span></span>
-    </button>
   </div>
 </header>

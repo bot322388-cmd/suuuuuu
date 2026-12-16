@@ -1,3 +1,4 @@
+// Mongoose model and defaults for editable school information and portal notices.
 const mongoose = require('mongoose');
 
 const PopupItemSchema = new mongoose.Schema(
@@ -42,6 +43,18 @@ const PrincipalPageSchema = new mongoose.Schema(
     greeting: { type: String, default: 'Dear Students, Parents, and Guardians,' },
     body: { type: String, default: '' },
     quote: { type: String, default: '' },
+  },
+  { _id: false }
+);
+
+const SchoolInfoSchema = new mongoose.Schema(
+  {
+    admissionSession: { type: String, default: '', trim: true, maxlength: 80 },
+    address: { type: String, default: 'Mai Nagarpalika-2, Danabari, Sitali, Ilam', trim: true, maxlength: 200 },
+    schoolPhone: { type: String, default: '027-412005', trim: true, maxlength: 40 },
+    principalPhone: { type: String, default: '9843713487', trim: true, maxlength: 40 },
+    email: { type: String, default: 'kankaima75@gmail.com', trim: true, maxlength: 120 },
+    officeHours: { type: String, default: 'Sunday to Friday, 10:00 AM–4:00 PM', trim: true, maxlength: 120 },
   },
   { _id: false }
 );
@@ -112,6 +125,10 @@ const PopupSettingsSchema = new mongoose.Schema(
         body: '',
         quote: '',
       }),
+    },
+    schoolInfo: {
+      type: SchoolInfoSchema,
+      default: () => ({}),
     },
   },
   {

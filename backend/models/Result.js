@@ -1,3 +1,4 @@
+// Mongoose model for stored student results and per-subject grade data.
 const mongoose = require('mongoose');
 
 const SubjectSchema = new mongoose.Schema(
@@ -9,6 +10,15 @@ const SubjectSchema = new mongoose.Schema(
     pr: Number,
     theoryMax: Number,
     practicalMax: Number,
+    theoryPercentage: Number,
+    practicalPercentage: Number,
+    theoryGrade: String,
+    theoryGradePoint: Number,
+    practicalGrade: String,
+    practicalGradePoint: Number,
+    theoryCredit: Number,
+    practicalCredit: Number,
+    weightedGradePoints: Number,
     finalGrade: String,
     gradePoint: Number,
     grade: String,

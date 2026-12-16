@@ -1,3 +1,4 @@
+// Express application entry point: configures storage, middleware, MongoDB models, APIs, and page routes.
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -95,12 +96,15 @@ const Result = require('./models/Result');
 const Notice = require('./models/Notice');
 const PopupSettings = require('./models/PopupSettings');
 const GalleryMedia = require('./models/GalleryMedia');
+const AdmissionRequest = require('./models/AdmissionRequest');
+const Student = require('./models/Student');
+const MarkEntry = require('./models/MarkEntry');
+const { parseWorkbook, rowsToStudents } = require('./utils/studentWorkbook');
+const { normalizeClassName, getClassAliases } = require('./utils/classSection');
+const { getClassSectionSubjects, normalizeSubjectName, inferSubjectMode } = require('./data/classSubjects');
 const {
-  MIN_SUBJECTS,
-  MAX_SUBJECTS,
-  clampSubjectCount,
-  parseSubjectInputs,
   calculateResult,
+  getSubjectMarkConfig,
 } = require('./utils/gradeCalculator');
 
 const app = express();
@@ -178,10 +182,13 @@ const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 const SESSION_SECRET = requireEnv('SESSION_SECRET', 'Set SESSION_SECRET to a strong random value.');
 const SESSION_COOKIE_NAME = String(process.env.SESSION_COOKIE_NAME || 'kankai.sid').trim() || 'kankai.sid';
 const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_LOCKOUT_DURATION_MS = 2 * 60 * 1000;
 const LOGIN_RATE_LIMIT_MAX_ATTEMPTS = 5;
 const LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS = 10;
 const ADMIN_WRITE_RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const ADMIN_WRITE_RATE_LIMIT_MAX_ATTEMPTS = 90;
+const GLOBAL_REQUEST_RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const GLOBAL_REQUEST_RATE_LIMIT_MAX = 300;
 const ADMIN_PASSWORD_HASH_ROUNDS = Math.min(
   14,
   Math.max(12, Number.parseInt(process.env.ADMIN_PASSWORD_HASH_ROUNDS || '12', 10) || 12)
@@ -193,10 +200,18 @@ const ADMIN_SESSION_NETWORK_BINDING_ENABLED =
   String(process.env.ADMIN_SESSION_NETWORK_BINDING || 'true').trim().toLowerCase() !== 'false';
 const loginAttempts = new Map();
 const adminWriteAttempts = new Map();
+const globalRequestAttempts = new Map();
+const publicFormAttempts = new Map();
+const adminPasswordResetCooldowns = new Map();
+const adminPasswordResetIpAttempts = new Map();
 const PRIMARY_MONGODB_URI = normalizeMongoUri(requireEnv('MONGODB_URI', 'Set MONGODB_URI to your MongoDB connection URI.'));
 const FALLBACK_MONGODB_URI = normalizeMongoUri(process.env.MONGODB_URI_FALLBACK || '');
 const PREFER_DIRECT_MONGODB_URI = !IS_PRODUCTION && Boolean(FALLBACK_MONGODB_URI);
 const MONGODB_DB_NAME = process.env.MONGODB_DB_NAME || 'kankai_result_db';
+const MONGODB_STORAGE_LIMIT_BYTES = Math.max(
+  1,
+  Number.parseFloat(process.env.MONGODB_STORAGE_LIMIT_MB || '512') || 512
+) * 1024 * 1024;
 const STATIC_MEDIA_CACHE_MAX_AGE_MS = IS_PRODUCTION ? 1000 * 60 * 60 * 24 * 90 : 1000 * 60 * 30;
 const STATIC_MEDIA_CACHE_CONTROL = `public, max-age=${Math.floor(STATIC_MEDIA_CACHE_MAX_AGE_MS / 1000)}`;
 const STATIC_TEXT_ASSET_CACHE_CONTROL = IS_PRODUCTION
@@ -258,6 +273,8 @@ const GALLERY_MEDIA_SETTINGS_PREFERRED_PATH =
   GALLERY_MEDIA_SETTINGS_SOURCE_PATHS[0] || path.join(MUTABLE_DATA_DIR, 'gallery-media-settings.json');
 const TEACHER_PHOTO_DIR = path.join(MUTABLE_PHOTO_DIR, 'Teacher');
 const MAX_TEACHER_PHOTO_UPLOAD_BYTES = 8 * 1024 * 1024;
+const MAX_NOTICE_IMAGE_UPLOAD_BYTES = 8 * 1024 * 1024;
+const NOTICE_IMAGE_DIR = path.join(MUTABLE_PHOTO_DIR, 'Notices');
 const GALLERY_PHOTO_DIR = MUTABLE_PHOTO_DIR;
 const LOCAL_GALLERY_PHOTO_DIR = path.join(DEFAULT_LOCAL_STORAGE_DIR, 'photos');
 const GALLERY_MUTATION_TARGET_DIRS = uniqueResolvedPaths([GALLERY_PHOTO_DIR, LOCAL_GALLERY_PHOTO_DIR]);
@@ -320,6 +337,7 @@ const ADMIN_PASSWORD_FALLBACK_HASH = bcrypt.hashSync(
   ADMIN_PASSWORD_HASH_ROUNDS
 );
 const ADMISSION_EMAIL_TO = String(process.env.ADMISSION_EMAIL_TO || 'nischalp258@gmail.com').trim() || 'nischalp258@gmail.com';
+const ADMIN_PASSWORD_RESET_EMAIL = String(process.env.ADMIN_PASSWORD_RESET_EMAIL || ADMISSION_EMAIL_TO).trim();
 const ADMISSION_EMAIL_FROM = String(
   process.env.ADMISSION_EMAIL_FROM || `Kankai Secondary School <${ADMISSION_EMAIL_TO}>`
 ).trim();
@@ -434,6 +452,36 @@ const galleryUpload = multer({
   },
 });
 
+const noticeImageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    files: 1,
+    fileSize: MAX_NOTICE_IMAGE_UPLOAD_BYTES,
+  },
+  fileFilter(req, file, callback) {
+    const contentType = String(file.mimetype || '').split(';')[0].trim().toLowerCase();
+    const extension = path.extname(String(file.originalname || '')).trim().toLowerCase();
+    if (
+      GALLERY_IMAGE_ALLOWED_MIME_TYPES.has(contentType) ||
+      TEACHER_PHOTO_ALLOWED_EXTENSIONS.has(extension)
+    ) {
+      callback(null, true);
+      return;
+    }
+    callback(new Error('Use JPG, PNG, WEBP, or GIF for the notice image.'));
+  },
+});
+
+const studentWorkbookUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { files: 1, fileSize: 2 * 1024 * 1024 },
+  fileFilter(req, file, callback) {
+    const extension = path.extname(String(file.originalname || '')).toLowerCase();
+    if (!['.xlsx', '.xls'].includes(extension)) return callback(new Error('Upload an .xlsx or .xls workbook.'));
+    callback(null, true);
+  },
+});
+
 function getCachedResult(symbolNumber) {
   const key = String(symbolNumber || '').trim().toUpperCase();
   if (!key) return undefined;
@@ -496,15 +544,6 @@ function getMongoConnectionCandidates() {
     seen.add(normalizedUri);
     return true;
   });
-}
-
-function escapeHtml(value) {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function normalizeEmailAddress(value) {
@@ -645,8 +684,15 @@ function encodeMailHeader(value) {
   return /^[\x20-\x7e]*$/.test(text) ? text : `=?UTF-8?B?${Buffer.from(text, 'utf8').toString('base64')}?=`;
 }
 
+function getMailAttachmentBuffer(attachment) {
+  if (Buffer.isBuffer(attachment.content)) return attachment.content;
+  if (attachment.path && fs.existsSync(String(attachment.path))) return fs.readFileSync(String(attachment.path));
+  return Buffer.from(String(attachment.content || ''), 'utf8');
+}
+
 function buildCurlMailMessage(mailOptions) {
   const boundary = `kankai-${crypto.randomBytes(12).toString('hex')}`;
+  const relatedBoundary = `kankai-related-${crypto.randomBytes(12).toString('hex')}`;
   const from = encodeMailHeader(mailOptions.from || SMTP_USER);
   const to = encodeMailHeader(mailOptions.to || ADMISSION_EMAIL_TO);
   const replyTo = mailOptions.replyTo ? encodeMailHeader(mailOptions.replyTo) : '';
@@ -654,6 +700,8 @@ function buildCurlMailMessage(mailOptions) {
   const text = String(mailOptions.text || '').replace(/\r?\n/g, '\r\n');
   const html = String(mailOptions.html || '').replace(/\r?\n/g, '\r\n');
   const attachments = Array.isArray(mailOptions.attachments) ? mailOptions.attachments : [];
+  const inlineAttachments = attachments.filter((attachment) => attachment.cid);
+  const regularAttachments = attachments.filter((attachment) => !attachment.cid);
 
   const lines = [
     `From: ${from}`,
@@ -673,16 +721,32 @@ function buildCurlMailMessage(mailOptions) {
   lines.push('Content-Type: text/plain; charset=UTF-8');
   lines.push('Content-Transfer-Encoding: 8bit', '', text, '');
   lines.push(`--alt-${boundary}`);
+  if (inlineAttachments.length) {
+    lines.push(`Content-Type: multipart/related; boundary="${relatedBoundary}"`, '');
+    lines.push(`--${relatedBoundary}`);
+  }
   lines.push('Content-Type: text/html; charset=UTF-8');
   lines.push('Content-Transfer-Encoding: 8bit', '', html || escapeHtml(text).replace(/\r\n/g, '<br>'), '');
+  if (inlineAttachments.length) {
+    inlineAttachments.forEach((attachment) => {
+      const filename = encodeMailHeader(path.basename(String(attachment.filename || 'inline-image')));
+      const contentType = String(attachment.contentType || 'application/octet-stream').replace(/[\r\n;]/g, '') || 'application/octet-stream';
+      const content = getMailAttachmentBuffer(attachment);
+      lines.push(`--${relatedBoundary}`);
+      lines.push(`Content-Type: ${contentType}; name="${filename}"`);
+      lines.push('Content-Transfer-Encoding: base64');
+      lines.push(`Content-ID: <${String(attachment.cid).replace(/[<>\r\n]/g, '')}>`);
+      lines.push(`Content-Disposition: inline; filename="${filename}"`, '');
+      lines.push(foldBase64(content.toString('base64')), '');
+    });
+    lines.push(`--${relatedBoundary}--`, '');
+  }
   lines.push(`--alt-${boundary}--`, '');
 
-  attachments.forEach((attachment) => {
+  regularAttachments.forEach((attachment) => {
     const filename = encodeMailHeader(path.basename(String(attachment.filename || 'attachment')));
     const contentType = String(attachment.contentType || 'application/octet-stream').replace(/[\r\n;]/g, '') || 'application/octet-stream';
-    const content = Buffer.isBuffer(attachment.content)
-      ? attachment.content
-      : Buffer.from(String(attachment.content || ''), 'utf8');
+    const content = getMailAttachmentBuffer(attachment);
 
     lines.push(`--${boundary}`);
     lines.push(`Content-Type: ${contentType}; name="${filename}"`);
@@ -904,72 +968,6 @@ function getUploadedAdmissionFile(files, fieldName) {
   return entries[0] || null;
 }
 
-function buildAdmissionMailPayload(submission) {
-  const submittedAtLabel = formatAdmissionTimestamp(submission.submittedAt);
-  const subject = `New Admission Request: ${submission.studentName} (${submission.applyingGrade})`;
-  const notesText = submission.additionalNotes || 'None provided';
-  const attachmentSummary = [
-    `Latest Grade Sheet: ${submission.latestGradeSheet.originalname}`,
-    `Student Photo: ${submission.studentPhoto.originalname}`,
-  ].join('\n');
-
-  const text = [
-    'A new admission request was submitted.',
-    '',
-    `Submitted At: ${submittedAtLabel}`,
-    `Student Name: ${submission.studentName}`,
-    `Applying Grade: ${submission.applyingGrade}`,
-    `Date of Birth: ${submission.dateOfBirth}`,
-    `Previous School: ${submission.previousSchool || 'Not provided'}`,
-    `Parent/Guardian Name: ${submission.parentName}`,
-    `Phone Number: ${submission.phoneNumber}`,
-    `Email: ${submission.email}`,
-    `Address: ${submission.address}`,
-    '',
-    'Additional Notes:',
-    notesText,
-    '',
-    'Attachments:',
-    attachmentSummary,
-  ].join('\n');
-
-  const htmlRows = [
-    ['Submitted At', submittedAtLabel],
-    ['Student Name', submission.studentName],
-    ['Applying Grade', submission.applyingGrade],
-    ['Date of Birth', submission.dateOfBirth],
-    ['Previous School', submission.previousSchool || 'Not provided'],
-    ['Parent/Guardian Name', submission.parentName],
-    ['Phone Number', submission.phoneNumber],
-    ['Email', submission.email],
-    ['Address', submission.address],
-    ['Latest Grade Sheet', submission.latestGradeSheet.originalname],
-    ['Student Photo', submission.studentPhoto.originalname],
-  ]
-    .map(
-      ([label, value]) =>
-        `<tr><th align="left" style="padding:8px 12px;background:#f4f8fc;border:1px solid #d9e4ef;">${escapeHtml(
-          label
-        )}</th><td style="padding:8px 12px;border:1px solid #d9e4ef;">${escapeHtml(value)}</td></tr>`
-    )
-    .join('');
-
-  const html = [
-    '<div style="font-family:Arial,sans-serif;color:#17324a;line-height:1.6;">',
-    '  <h2 style="margin:0 0 14px;color:#114a7d;">New Admission Request</h2>',
-    '  <table style="border-collapse:collapse;width:100%;max-width:760px;">',
-    htmlRows,
-    '  </table>',
-    '  <div style="margin-top:16px;">',
-    '    <strong>Additional Notes</strong>',
-    `    <p style="margin:8px 0 0;">${escapeHtml(notesText)}</p>`,
-    '  </div>',
-    '</div>',
-  ].join('\n');
-
-  return { subject, text, html };
-}
-
 function getSafeAdmissionFileName(file, fallbackName) {
   const originalName = path.basename(String(file?.originalname || fallbackName || 'attachment').trim());
   const extension = path.extname(originalName).toLowerCase();
@@ -982,17 +980,44 @@ function getSafeAdmissionFileName(file, fallbackName) {
   return `${baseName}${extension}`;
 }
 
-function saveAdmissionRequest(submission) {
+function getAdmissionFilesBucket() {
+  if (!mongoose.connection.db) throw new Error('Admission document storage is unavailable.');
+  return new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'admissionFiles' });
+}
+
+function storeAdmissionFile(buffer, fileName, contentType) {
+  const bucket = getAdmissionFilesBucket();
+  return new Promise((resolve, reject) => {
+    const upload = bucket.openUploadStream(fileName, { metadata: { contentType } });
+    upload.once('error', reject);
+    upload.once('finish', () => resolve({
+      fileName,
+      contentType,
+      gridFsId: String(upload.id),
+    }));
+    upload.end(buffer);
+  });
+}
+
+async function removeAdmissionFiles(files = {}) {
+  const bucket = getAdmissionFilesBucket();
+  await Promise.all(['latestGradeSheet', 'studentPhoto'].map(async (key) => {
+    const fileId = files[key]?.gridFsId;
+    if (!fileId || !mongoose.isValidObjectId(fileId)) return;
+    try { await bucket.delete(new mongoose.Types.ObjectId(fileId)); } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 26 && !/file not found/i.test(error?.message || '')) throw error;
+    }
+  }));
+}
+
+function saveAdmissionRequest(submission, storedFiles) {
   const submittedAt = submission.submittedAt instanceof Date ? submission.submittedAt : new Date();
   const requestId = `${submittedAt.toISOString().replace(/[:.]/g, '-')}-${crypto.randomBytes(4).toString('hex')}`;
   const requestDir = path.join(ADMISSION_REQUESTS_DIR, requestId);
   fs.mkdirSync(requestDir, { recursive: true });
 
-  const latestGradeSheetName = getSafeAdmissionFileName(submission.latestGradeSheet, 'latest-grade-sheet');
-  const studentPhotoName = getSafeAdmissionFileName(submission.studentPhoto, 'student-photo');
-
-  fs.writeFileSync(path.join(requestDir, latestGradeSheetName), submission.latestGradeSheet.buffer);
-  fs.writeFileSync(path.join(requestDir, studentPhotoName), submission.studentPhoto.buffer);
+  const latestGradeSheetName = storedFiles.latestGradeSheet.fileName;
+  const studentPhotoName = storedFiles.studentPhoto.fileName;
 
   const savedRequest = {
     id: requestId,
@@ -1006,15 +1031,67 @@ function saveAdmissionRequest(submission) {
     email: submission.email,
     address: submission.address,
     additionalNotes: submission.additionalNotes,
-    files: {
-      latestGradeSheet: latestGradeSheetName,
-      studentPhoto: studentPhotoName,
-    },
-    emailStatus: 'queued',
+    files: storedFiles,
   };
 
-  fs.writeFileSync(path.join(requestDir, 'request.json'), JSON.stringify(savedRequest, null, 2), 'utf8');
+  fs.writeFileSync(path.join(requestDir, 'request.json'), JSON.stringify({
+    ...savedRequest,
+    files: { latestGradeSheet: latestGradeSheetName, studentPhoto: studentPhotoName },
+  }, null, 2), 'utf8');
   return savedRequest;
+}
+
+async function listAdmissionRequests() {
+  try {
+    const legacyRequests = (fs.existsSync(ADMISSION_REQUESTS_DIR)
+      ? fs.readdirSync(ADMISSION_REQUESTS_DIR, { withFileTypes: true })
+      : [])
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => {
+        try {
+          return JSON.parse(fs.readFileSync(path.join(ADMISSION_REQUESTS_DIR, entry.name, 'request.json'), 'utf8'));
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean)
+      .filter((item) => item && item.id);
+    for (const item of legacyRequests) {
+      const existing = await AdmissionRequest.findOne({ requestId: item.id });
+      const files = {};
+      for (const key of ['latestGradeSheet', 'studentPhoto']) {
+        const existingValue = existing?.files?.[key];
+        const existingGridId = existingValue && typeof existingValue === 'object' ? existingValue.gridFsId : '';
+        if (existingGridId) {
+          continue;
+        }
+        const legacyName = typeof item.files?.[key] === 'string' ? item.files[key] : item.files?.[key]?.fileName;
+        const safeName = path.basename(String(legacyName || ''));
+        const legacyPath = safeName ? path.join(ADMISSION_REQUESTS_DIR, item.id, safeName) : '';
+        if (legacyPath && fs.existsSync(legacyPath)) {
+          const extension = path.extname(safeName).toLowerCase();
+          const contentType = key === 'studentPhoto'
+            ? ({ '.png': 'image/png', '.webp': 'image/webp' }[extension] || 'image/jpeg')
+            : ({ '.pdf': 'application/pdf', '.png': 'image/png', '.webp': 'image/webp' }[extension] || 'image/jpeg');
+          files[key] = await storeAdmissionFile(fs.readFileSync(legacyPath), safeName, contentType);
+        }
+      }
+      if (existing) {
+        if (Object.keys(files).length) await AdmissionRequest.updateOne({ requestId: item.id }, { $set: Object.fromEntries(Object.entries(files).map(([key, value]) => [`files.${key}`, value])) });
+      } else {
+        await AdmissionRequest.create({
+          ...item,
+          requestId: item.id,
+          submittedAt: new Date(item.submittedAt),
+          files: { ...item.files, ...files },
+        });
+      }
+    }
+    const records = await AdmissionRequest.find().sort({ submittedAt: -1 }).lean();
+    return records.map((item) => ({ ...item, id: item.requestId, submittedAt: item.submittedAt }));
+  } catch {
+    return [];
+  }
 }
 
 function buildContactMailPayload(submission) {
@@ -1162,19 +1239,59 @@ function normalizeTeacherDepartmentValue(value) {
   return TEACHER_DEPARTMENTS.find((department) => department.toLowerCase() === normalized) || '';
 }
 
-function applyTeacherSectionPlacement(teachers, teacher, requestedPosition) {
-  const teacherSection = inferTeacherSection(teacher);
-  const teacherDepartment = inferTeacherDepartment(teacher);
+function teacherBelongsToSection(teacher, section) {
+  if (inferTeacherSection(teacher) === section) {
+    return true;
+  }
+
+  if (section === 'faculty' &&
+    inferTeacherSection(teacher) === 'administrative' &&
+    inferTeacherAcademicDepartment(teacher)
+  ) {
+    return true;
+  }
+
+  return Array.isArray(teacher?.additionalSections) &&
+    teacher.additionalSections.some((value) => normalizeTeacherSectionValue(value) === section);
+}
+
+function getTeacherSectionOrder(teacher, section) {
+  return Number(
+    section === 'administrative'
+      ? inferTeacherSection(teacher) === 'administrative'
+        ? teacher?.departmentOrder
+        : teacher?.administrativeOrder
+      : inferTeacherSection(teacher) === 'administrative'
+        ? teacher?.facultyOrder ?? teacher?.departmentOrder
+        : teacher?.departmentOrder
+  );
+}
+
+function setTeacherSectionOrder(teacher, section, order) {
+  const primarySection = inferTeacherSection(teacher);
+  const field = section === 'administrative'
+    ? primarySection === 'administrative' ? 'departmentOrder' : 'administrativeOrder'
+    : primarySection === 'administrative' ? 'facultyOrder' : 'departmentOrder';
+  teacher[field] = order;
+}
+
+function applyTeacherSectionPlacement(teachers, teacher, requestedPosition, targetSection = inferTeacherSection(teacher)) {
+  const teacherDepartment = targetSection === 'faculty' && inferTeacherSection(teacher) === 'administrative'
+    ? inferTeacherAcademicDepartment(teacher)
+    : inferTeacherDepartment(teacher);
   const peers = teachers
     .map((item, index) => ({ item, index }))
     .filter(({ item }) => {
       if (item === teacher || item?.id === teacher?.id) return false;
-      if (inferTeacherSection(item) !== teacherSection) return false;
-      return teacherSection !== 'faculty' || inferTeacherDepartment(item) === teacherDepartment;
+      if (!teacherBelongsToSection(item, targetSection)) return false;
+      const peerDepartment = targetSection === 'faculty' && inferTeacherSection(item) === 'administrative'
+        ? inferTeacherAcademicDepartment(item)
+        : inferTeacherDepartment(item);
+      return targetSection !== 'faculty' || peerDepartment === teacherDepartment;
     })
     .sort((left, right) => {
-      const leftOrder = Number(left.item?.departmentOrder);
-      const rightOrder = Number(right.item?.departmentOrder);
+      const leftOrder = getTeacherSectionOrder(left.item, targetSection);
+      const rightOrder = getTeacherSectionOrder(right.item, targetSection);
       const leftHasOrder = Number.isFinite(leftOrder) && leftOrder > 0;
       const rightHasOrder = Number.isFinite(rightOrder) && rightOrder > 0;
       if (leftHasOrder && rightHasOrder && leftOrder !== rightOrder) return leftOrder - rightOrder;
@@ -1188,7 +1305,7 @@ function applyTeacherSectionPlacement(teachers, teacher, requestedPosition) {
     : peers.length + 1;
   peers.splice(safePosition - 1, 0, teacher);
   peers.forEach((item, index) => {
-    item.departmentOrder = (index + 1) * 10;
+    setTeacherSectionOrder(item, targetSection, (index + 1) * 10);
   });
 }
 
@@ -1421,6 +1538,30 @@ function inferTeacherDepartment(teacher) {
   if (/nepali/.test(qualification)) return 'Nepali';
   if (/education|management|planning/.test(qualification)) return 'Social Studies';
   return 'Social Studies';
+}
+
+function inferTeacherAcademicDepartment(teacher) {
+  const manualDepartment = String(
+    teacher?.publicDepartment || teacher?.academicDepartment || teacher?.department || ''
+  ).trim();
+  if (manualDepartment && manualDepartment !== 'Office Staff' && manualDepartment !== 'Leadership') {
+    return manualDepartment;
+  }
+
+  const combined = [teacher?.qualification, teacher?.role, teacher?.position]
+    .map((value) => String(value || '').trim().toLowerCase())
+    .join(' ');
+  if (/computer|ict/.test(combined)) return 'Computer Engineering';
+  if (/english/.test(combined)) return 'English';
+  if (/math/.test(combined)) return 'Mathematics';
+  if (/i-com/.test(combined)) return 'Intermediate in Commerce';
+  if (/science|physics|chemistry|biology/.test(combined)) return 'Science';
+  if (/business|finance|management|commerce/.test(combined)) return 'Business Studies';
+  if (/physical education|\bhealth\b/.test(combined)) return 'Physical Education';
+  if (/economics/.test(combined)) return 'Economics';
+  if (/social/.test(combined)) return 'Social Studies';
+  if (/nepali/.test(combined)) return 'Nepali';
+  return '';
 }
 
 function inferTeacherSection(teacher) {
@@ -3023,6 +3164,9 @@ function deleteTeacherPhotoIfUnused(imagePath, remainingTeachers) {
 const AdminSchema = new mongoose.Schema({
   username: { type: String, required: true, unique: true, lowercase: true },
   passwordHash: { type: String, required: true },
+  passwordResetCodeHash: { type: String, default: '' },
+  passwordResetExpiresAt: { type: Date, default: null },
+  passwordResetAttempts: { type: Number, default: 0 },
   createdAt: { type: Date, default: Date.now },
 });
 
@@ -3033,7 +3177,53 @@ app.set('views', path.join(__dirname, 'views'));
 app.disable('x-powered-by');
 app.set('trust proxy', IS_PRODUCTION ? 1 : false);
 
-app.use(express.urlencoded({ extended: true, limit: '2mb', parameterLimit: 1000 }));
+let globalRateLimitSweepCounter = 0;
+function createIpRateLimiter({ store, maxAttempts, windowMs, message }) {
+  return (req, res, next) => {
+    const key = getClientIp(req);
+    const state = getRateLimitState(store, key, windowMs);
+    if (state.count >= maxAttempts) {
+      const retryAfter = Math.max(1, Math.ceil((state.resetAt - Date.now()) / 1000));
+      res.setHeader('Retry-After', String(retryAfter));
+      if (String(req.originalUrl || req.url || '').startsWith('/api/')) return res.status(429).json({ error: message });
+      return res.status(429).type('text/plain').send(message);
+    }
+    state.count += 1;
+    store.set(key, state);
+    if (store.size > 20000) store.delete(store.keys().next().value);
+    if (store === globalRequestAttempts && ++globalRateLimitSweepCounter % 1024 === 0) {
+      const now = Date.now();
+      for (const [ip, entry] of store) if (entry.resetAt <= now) store.delete(ip);
+      sweepTransientState(publicFormAttempts);
+      sweepTransientState(adminPasswordResetIpAttempts);
+      for (const [resetKey, resetUntil] of adminPasswordResetCooldowns) {
+        if (resetUntil <= now) adminPasswordResetCooldowns.delete(resetKey);
+      }
+    }
+    return next();
+  };
+}
+
+app.use(createIpRateLimiter({
+  store: globalRequestAttempts,
+  maxAttempts: GLOBAL_REQUEST_RATE_LIMIT_MAX,
+  windowMs: GLOBAL_REQUEST_RATE_LIMIT_WINDOW_MS,
+  message: 'Too many requests. Please wait a minute and try again.',
+}));
+app.use('/api/admission-request', createIpRateLimiter({
+  store: publicFormAttempts,
+  maxAttempts: 10,
+  windowMs: 15 * 60 * 1000,
+  message: 'Too many admission submissions from this network. Please try again later.',
+}));
+app.use('/api/contact-request', createIpRateLimiter({
+  store: publicFormAttempts,
+  maxAttempts: 10,
+  windowMs: 15 * 60 * 1000,
+  message: 'Too many contact requests from this network. Please try again later.',
+}));
+
+app.use(express.urlencoded({ extended: true, limit: '2mb', parameterLimit: 200, depth: 8 }));
 app.use(express.json({ limit: '5mb' }));
 
 app.use(
@@ -3467,9 +3657,12 @@ function isLoginBlocked(key, maxAttempts = LOGIN_RATE_LIMIT_MAX_ATTEMPTS) {
   return state.count >= maxAttempts && Date.now() <= state.resetAt;
 }
 
-function registerLoginFailure(key) {
+function registerLoginFailure(key, maxAttempts) {
   const state = getLoginAttemptState(key);
   state.count += 1;
+  if (state.count >= maxAttempts) {
+    state.resetAt = Date.now() + LOGIN_LOCKOUT_DURATION_MS;
+  }
   loginAttempts.set(key, state);
   return state;
 }
@@ -3617,64 +3810,6 @@ function requireFreshAdminDashboardAuth(req, res, next) {
   );
 }
 
-function toFieldArray(value, fallback = '') {
-  if (Array.isArray(value)) {
-    return value;
-  }
-
-  if (typeof value === 'undefined') {
-    return [fallback];
-  }
-
-  return [value];
-}
-
-function makeBlankSubjects(count = MIN_SUBJECTS) {
-  return Array.from({ length: clampSubjectCount(count) }, () => ({
-    name: '',
-    credit: '4',
-    mode: '75-25',
-    th: '',
-    pr: '0',
-  }));
-}
-
-function buildFormData(body = {}) {
-  const subjectName = toFieldArray(body.subjectName, '');
-  const credit = toFieldArray(body.credit, '4');
-  const subjectMode = toFieldArray(body.subjectMode, '75-25');
-  const th = toFieldArray(body.th, '');
-  const pr = toFieldArray(body.pr, '0');
-
-  const requestedSubjectCount = clampSubjectCount(body.subjectCount);
-  const maxLength = Math.max(subjectName.length, credit.length, subjectMode.length, th.length, pr.length, requestedSubjectCount);
-  const subjectCount = clampSubjectCount(maxLength);
-  const subjects = [];
-
-  for (let index = 0; index < subjectCount; index += 1) {
-    const rawPr = pr[index];
-    const normalizedPr = rawPr === '' || typeof rawPr === 'undefined' || rawPr === null ? '0' : rawPr;
-    subjects.push({
-      name: String(subjectName[index] || ''),
-      credit: String(credit[index] || '4'),
-      mode: String(subjectMode[index] || '75-25') === '50-50' ? '50-50' : '75-25',
-      th: String(th[index] || ''),
-      pr: String(normalizedPr),
-    });
-  }
-
-  return {
-    symbolNumber: String(body.symbolNumber || ''),
-    studentName: String(body.studentName || ''),
-    class: String(body.class || ''),
-    section: String(body.section || ''),
-    examType: String(body.examType || 'First term'),
-    dateOfBirth: String(body.dateOfBirth || ''),
-    subjectCount,
-    subjects: subjects.length ? subjects : makeBlankSubjects(MIN_SUBJECTS),
-  };
-}
-
 async function ensureAdminExists() {
   if (!ADMIN_SEED_ENABLED) {
     console.log('Admin bootstrap is disabled (ADMIN_SEED_ENABLED=false).');
@@ -3706,6 +3841,14 @@ async function ensureAdminExists() {
 }
 
 const DEFAULT_POPUP_SETTINGS = {
+  schoolInfo: {
+    admissionSession: '',
+    address: 'Mai Nagarpalika-2, Danabari, Sitali, Ilam',
+    schoolPhone: '027-412005',
+    principalPhone: '9843713487',
+    email: 'kankaima75@gmail.com',
+    officeHours: 'Sunday to Friday, 10:00 AM–4:00 PM',
+  },
   resultPortal: {
     enabled: true,
     message: 'The result portal is temporarily unavailable. Please contact the school administration for updates.',
@@ -3751,7 +3894,7 @@ Thank you for trusting us with your child's education. My promise is to keep imp
   principalHome: {
     title: 'Message From the Principal',
     greeting: 'Dear Students / Parents and Guardians,',
-    body: `It is my great pleasure to introduce Shree Kankai Secondary School Mai Nagarpalika-4, Danabari, Sitali, Ilam as a well-recognized community school of Ilam. It was founded in 2017 B.S and has managed to stand out among a group of high-quality education providers in the country.\n\nThis school, which is always motivated by a noble vision, aspires to make a significant contribution to nation-building. This school has provided time-tested instruction to all of its pupils since the beginning of its existence. It provides a vast array of options, both within and outside of our taught curriculum. This is a proven school with a positive attitude and a belief that anything is possible.`,
+    body: `It is my great pleasure to introduce Shree Kankai Secondary School Mai Nagarpalika-2, Danabari, Sitali, Ilam as a well-recognized community school of Ilam. It was founded in 2017 B.S and has managed to stand out among a group of high-quality education providers in the country.\n\nThis school, which is always motivated by a noble vision, aspires to make a significant contribution to nation-building. This school has provided time-tested instruction to all of its pupils since the beginning of its existence. It provides a vast array of options, both within and outside of our taught curriculum. This is a proven school with a positive attitude and a belief that anything is possible.`,
   },
   principalPage: {
     eyebrow: 'Message from the Principal',
@@ -3765,6 +3908,13 @@ Thank you for trusting us with your child's education. My promise is to keep imp
 function sanitizeText(value, fallback, maxLength = 220) {
   const cleaned = String(value || '').trim().slice(0, maxLength);
   return cleaned || fallback;
+}
+
+function normalizeSchoolAddressText(value, fallback, maxLength) {
+  return sanitizeText(value, fallback, maxLength).replace(
+    /Mai Nagarpalika-(\d+)/gi,
+    (address, ward) => (ward === '4' ? 'Mai Nagarpalika-2' : address)
+  );
 }
 
 function sanitizeImagePath(value, fallback) {
@@ -3790,6 +3940,7 @@ function normalizeLatestUpdates(rawUpdates) {
 }
 
 function normalizePopupSettings(raw = {}) {
+  const schoolInfo = raw.schoolInfo || {};
   const resultPortal = raw.resultPortal || {};
   const resultPublished = raw.resultPublished || {};
   const entranceOpen = raw.entranceOpen || {};
@@ -3798,6 +3949,14 @@ function normalizePopupSettings(raw = {}) {
   const principalPage = raw.principalPage || {};
 
   return {
+    schoolInfo: {
+      admissionSession: String(schoolInfo.admissionSession || '').trim().slice(0, 80),
+      address: normalizeSchoolAddressText(schoolInfo.address, DEFAULT_POPUP_SETTINGS.schoolInfo.address, 200),
+      schoolPhone: sanitizeText(schoolInfo.schoolPhone, DEFAULT_POPUP_SETTINGS.schoolInfo.schoolPhone, 40),
+      principalPhone: sanitizeText(schoolInfo.principalPhone, DEFAULT_POPUP_SETTINGS.schoolInfo.principalPhone, 40),
+      email: sanitizeText(schoolInfo.email, DEFAULT_POPUP_SETTINGS.schoolInfo.email, 120),
+      officeHours: sanitizeText(schoolInfo.officeHours, DEFAULT_POPUP_SETTINGS.schoolInfo.officeHours, 120),
+    },
     resultPortal: {
       enabled: typeof resultPortal.enabled === 'boolean' ? resultPortal.enabled : true,
       message: sanitizeText(resultPortal.message, DEFAULT_POPUP_SETTINGS.resultPortal.message, 320),
@@ -3816,20 +3975,20 @@ function normalizePopupSettings(raw = {}) {
     },
     latestUpdates: normalizeLatestUpdates(raw.latestUpdates),
     principalMessage: {
-      title: sanitizeText(principalMessage.title, DEFAULT_POPUP_SETTINGS.principalMessage.title, 120),
-      body: sanitizeText(principalMessage.body, DEFAULT_POPUP_SETTINGS.principalMessage.body, 5000),
+      title: normalizeSchoolAddressText(principalMessage.title, DEFAULT_POPUP_SETTINGS.principalMessage.title, 120),
+      body: normalizeSchoolAddressText(principalMessage.body, DEFAULT_POPUP_SETTINGS.principalMessage.body, 5000),
     },
     principalHome: {
-      title: sanitizeText(principalHome.title, DEFAULT_POPUP_SETTINGS.principalHome.title, 120),
-      greeting: sanitizeText(principalHome.greeting, DEFAULT_POPUP_SETTINGS.principalHome.greeting, 300),
-      body: sanitizeText(principalHome.body, DEFAULT_POPUP_SETTINGS.principalHome.body, 5000),
+      title: normalizeSchoolAddressText(principalHome.title, DEFAULT_POPUP_SETTINGS.principalHome.title, 120),
+      greeting: normalizeSchoolAddressText(principalHome.greeting, DEFAULT_POPUP_SETTINGS.principalHome.greeting, 300),
+      body: normalizeSchoolAddressText(principalHome.body, DEFAULT_POPUP_SETTINGS.principalHome.body, 5000),
     },
     principalPage: {
-      eyebrow: sanitizeText(principalPage.eyebrow, DEFAULT_POPUP_SETTINGS.principalPage.eyebrow, 120),
-      headline: sanitizeText(principalPage.headline, DEFAULT_POPUP_SETTINGS.principalPage.headline, 220),
-      greeting: sanitizeText(principalPage.greeting, DEFAULT_POPUP_SETTINGS.principalPage.greeting, 300),
-      body: sanitizeText(principalPage.body, DEFAULT_POPUP_SETTINGS.principalPage.body, 5000),
-      quote: sanitizeText(principalPage.quote, DEFAULT_POPUP_SETTINGS.principalPage.quote, 1000),
+      eyebrow: normalizeSchoolAddressText(principalPage.eyebrow, DEFAULT_POPUP_SETTINGS.principalPage.eyebrow, 120),
+      headline: normalizeSchoolAddressText(principalPage.headline, DEFAULT_POPUP_SETTINGS.principalPage.headline, 220),
+      greeting: normalizeSchoolAddressText(principalPage.greeting, DEFAULT_POPUP_SETTINGS.principalPage.greeting, 300),
+      body: normalizeSchoolAddressText(principalPage.body, DEFAULT_POPUP_SETTINGS.principalPage.body, 5000),
+      quote: normalizeSchoolAddressText(principalPage.quote, DEFAULT_POPUP_SETTINGS.principalPage.quote, 1000),
     },
     updatedAt: raw.updatedAt || null,
   };
@@ -3852,6 +4011,7 @@ async function getPopupSettings() {
       principalMessage: DEFAULT_POPUP_SETTINGS.principalMessage,
       principalHome: DEFAULT_POPUP_SETTINGS.principalHome,
       principalPage: DEFAULT_POPUP_SETTINGS.principalPage,
+      schoolInfo: DEFAULT_POPUP_SETTINGS.schoolInfo,
     });
     const normalizedFromNewDoc = normalizePopupSettings(doc.toObject());
     popupSettingsCache.value = normalizedFromNewDoc;
@@ -3936,6 +4096,60 @@ function sanitizeNoticeLinkUrl(value) {
   return `/${cleaned.replace(/^\/+/, '')}`;
 }
 
+function sanitizeNoticeImagePath(value) {
+  const cleaned = String(value || '').trim().replace(/\\/g, '/');
+  const match = cleaned.match(/^\/?photos\/Notices\/([a-z0-9][a-z0-9._-]*)$/i);
+  return match ? `/photos/Notices/${match[1]}` : '';
+}
+
+function saveNoticeImage(file) {
+  const buffer = file?.buffer;
+  const declaredExtension = getTeacherPhotoExtension(file?.mimetype, file?.originalname);
+  if (!Buffer.isBuffer(buffer) || !buffer.length || !declaredExtension) {
+    throw new Error('The selected notice image is not a supported image file.');
+  }
+  if (buffer.length > MAX_NOTICE_IMAGE_UPLOAD_BYTES) {
+    throw new Error('Notice images must be smaller than 8 MB.');
+  }
+  const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  const isPng = buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const isGif = /^GIF8[79]a$/.test(buffer.subarray(0, 6).toString('ascii'));
+  const isWebp =
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+  if (!isJpeg && !isPng && !isGif && !isWebp) {
+    throw new Error('The uploaded file is not a valid JPG, PNG, WEBP, or GIF image.');
+  }
+  const extension = isJpeg ? '.jpg' : isPng ? '.png' : isGif ? '.gif' : '.webp';
+
+  const baseName = slugifyAssetName(
+    path.basename(file.originalname || 'notice-image', path.extname(file.originalname || '')).slice(0, 80),
+    'notice-image'
+  );
+  const fileName = `${baseName}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}${extension}`;
+  fs.mkdirSync(NOTICE_IMAGE_DIR, { recursive: true });
+  const imagePath = path.join(NOTICE_IMAGE_DIR, fileName);
+  fs.writeFileSync(imagePath, buffer);
+  if (fs.statSync(imagePath).size !== buffer.length) {
+    fs.rmSync(imagePath, { force: true });
+    throw new Error('The notice image could not be saved completely.');
+  }
+  return `/photos/Notices/${fileName}`;
+}
+
+function deleteNoticeImage(imagePath) {
+  const safePath = sanitizeNoticeImagePath(imagePath);
+  if (!safePath) return;
+  const fileName = path.posix.basename(safePath);
+  const absolutePath = path.join(NOTICE_IMAGE_DIR, fileName);
+  if (path.dirname(absolutePath) !== NOTICE_IMAGE_DIR) return;
+  try {
+    fs.rmSync(absolutePath, { force: true });
+  } catch (error) {
+    console.error('Failed to remove replaced notice image:', error);
+  }
+}
+
 function buildNoticeAdminRedirect({ message = '', error = '', editId = '' } = {}) {
   const params = new URLSearchParams();
   if (message) params.set('message', message);
@@ -3951,6 +4165,7 @@ function mapNoticeForPublic(notice) {
     id: String(notice?._id || '').trim(),
     title: sanitizeText(notice?.title, 'School Notice', 120),
     message: sanitizeText(notice?.message, '', 720),
+    imagePath: sanitizeNoticeImagePath(notice?.imagePath),
     publishedOn: sanitizeNoticeDate(notice?.publishedOn, getTodayNoticeDate()),
     pinned: Boolean(notice?.pinned),
     linkLabel: linkUrl ? sanitizeText(notice?.linkLabel, 'Read Notice', 40) : '',
@@ -3958,9 +4173,12 @@ function mapNoticeForPublic(notice) {
   };
 }
 
-async function getManagedNotices({ activeOnly = false, limit = 100 } = {}) {
+async function getManagedNotices({ activeOnly = false, limit = 100, year = '' } = {}) {
   const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 250);
   const query = activeOnly ? { active: true } : {};
+  if (/^\d{4}$/.test(String(year))) {
+    query.publishedOn = { $gte: `${year}-01-01`, $lt: `${Number(year) + 1}-01-01` };
+  }
   return Notice.find(query)
     .sort({ pinned: -1, publishedOn: -1, updatedAt: -1 })
     .limit(safeLimit)
@@ -3975,8 +4193,50 @@ async function renderAdminLogin(res, error = '', statusCode = 200, options = {})
     resultPortalEnabled: popupSettings.resultPortal.enabled,
     nextTarget: getSafeRedirectTarget(options.nextTarget, '/admin/dashboard'),
     reauthRequired: Boolean(options.reauthRequired),
+    successMessage: String(options.successMessage || ''),
     singleTabConflict: Boolean(options.singleTabConflict),
+    lockoutSeconds: Math.max(0, Math.min(120, Number(options.lockoutSeconds) || 0)),
   });
+}
+
+async function renderAdminPasswordReset(res, options = {}) {
+  const popupSettings = await getPopupSettings().catch(() => DEFAULT_POPUP_SETTINGS);
+  return res.status(options.statusCode || 200).render('admin/forgot-password', {
+    title: 'Reset Admin Password',
+    resultPortalEnabled: popupSettings.resultPortal.enabled,
+    csrfToken: res.locals.csrfToken || '',
+    username: String(options.username || '').trim().toLowerCase(),
+    step: ['code', 'password', 'change'].includes(options.step) ? options.step : 'request',
+    message: options.message || '',
+    error: options.error || '',
+  });
+}
+
+async function redirectAdminPasswordReset(req, res, options = {}) {
+  const step = ['code', 'password', 'change'].includes(options.step) ? options.step : 'request';
+  req.session.adminPasswordResetFlash = {
+    username: String(options.username || '').trim().toLowerCase(),
+    step,
+    message: String(options.message || ''),
+    error: String(options.error || ''),
+    statusCode: Number(options.statusCode) || 200,
+  };
+  await saveSession(req);
+  return res.redirect(`/admin/forgot-password?step=${encodeURIComponent(step)}`);
+}
+
+function hashAdminPasswordResetCode(code) {
+  return crypto.createHmac('sha256', SESSION_SECRET).update(String(code)).digest('hex');
+}
+
+function buildAdminVerificationEmail({ heading, intro, code }) {
+  const logoPath = path.join(FRONTEND_PHOTO_DIR, 'logo-round.png');
+  const attachments = fs.existsSync(logoPath)
+    ? [{ filename: 'kankai-school-logo.png', path: logoPath, contentType: 'image/png', contentDisposition: 'inline', cid: 'kankai-school-logo' }]
+    : [];
+  const plainText = `${heading}\n\n${intro}\n\n${code}\n\nThis code expires in 2 minutes. If you did not request it, ignore this email.\n\nKankai Secondary School`;
+  const html = `<!doctype html><html><body style="margin:0;padding:0;background:#eef4f8;font-family:Arial,Helvetica,sans-serif;color:#17324a"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef4f8;padding:32px 12px"><tr><td align="center"><table role="presentation" width="600" cellspacing="0" cellpadding="0" style="width:100%;max-width:600px;background:#ffffff;border:1px solid #d7e5ee;border-radius:18px;overflow:hidden"><tr><td align="center" style="padding:28px 32px 24px;background:#123a56"><img src="cid:kankai-school-logo" width="66" height="66" alt="Kankai Secondary School" style="display:block;width:66px;height:66px;object-fit:contain;border-radius:14px;background:#ffffff;padding:5px"><p style="margin:13px 0 0;color:#d8edf8;font-size:12px;font-weight:bold;letter-spacing:2px;text-transform:uppercase">Kankai Secondary School</p></td></tr><tr><td style="padding:34px 36px 36px"><p style="margin:0 0 10px;color:#1782b0;font-size:12px;font-weight:bold;letter-spacing:1.8px;text-transform:uppercase">Secure account verification</p><h1 style="margin:0 0 14px;color:#17324a;font-size:25px;line-height:1.3">${heading}</h1><p style="margin:0;color:#526b80;font-size:15px;line-height:1.7">${intro}</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:26px 0 20px;background:#f3f8fc;border:1px solid #d7e5ee;border-radius:14px"><tr><td align="center" style="padding:22px 12px"><p style="margin:0 0 9px;color:#657d90;font-size:12px;font-weight:bold;letter-spacing:1.5px;text-transform:uppercase">Your verification code</p><p style="margin:0;color:#126f9e;font-family:Arial,Helvetica,sans-serif;font-size:35px;font-weight:bold;letter-spacing:12px;line-height:1.3">${code}</p></td></tr></table><p style="margin:0;color:#526b80;font-size:14px;line-height:1.7"><strong style="color:#17324a">Expires in 2 minutes.</strong> If you did not request this code, you can safely ignore this email.</p></td></tr><tr><td align="center" style="padding:16px 24px;background:#f7fafc;border-top:1px solid #e4edf2;color:#718597;font-size:12px">Kankai Secondary School · Secure account notification</td></tr></table></td></tr></table></body></html>`;
+  return { text: plainText, html, attachments };
 }
 
 function getAdminLoginMessage(req) {
@@ -3994,6 +4254,31 @@ function getAdminLoginMessage(req) {
   }
   return '';
 }
+
+app.use((req, res, next) => {
+  if (req.method !== 'POST' || req.path !== '/admin/api/students/preview') return next();
+  if (!req.session?.adminId || !isTrustedSameOriginRequest(req)) return next();
+  return studentWorkbookUpload.single('workbook')(req, res, (error) => {
+    if (error) req.studentWorkbookUploadError = error;
+    return next();
+  });
+});
+
+app.use((req, res, next) => {
+  if (req.method !== 'POST' || req.path !== '/admin/notices') {
+    return next();
+  }
+  if (!req.session?.adminId || !isTrustedSameOriginRequest(req)) {
+    return next();
+  }
+
+  return noticeImageUpload.single('image')(req, res, (error) => {
+    if (error) {
+      req.noticeUploadError = error;
+    }
+    return next();
+  });
+});
 
 app.use((req, res, next) => {
   const needsAdminCsrfToken = req.path === '/admin/login' || req.path.startsWith('/admin/');
@@ -4066,7 +4351,7 @@ app.use((req, res, next) => {
 
 app.use('/admin', (req, res, next) => {
   const normalizedAdminPath = String(req.path || '').replace(/\/+$/, '') || '/';
-  if (normalizedAdminPath === '/login' || normalizedAdminPath === '/session-status' || normalizedAdminPath === '/lock') {
+  if (normalizedAdminPath === '/login' || normalizedAdminPath === '/forgot-password' || normalizedAdminPath === '/change-password-request' || normalizedAdminPath === '/verify-reset-code' || normalizedAdminPath === '/reset-password' || normalizedAdminPath === '/session-status' || normalizedAdminPath === '/lock') {
     return next();
   }
 
@@ -4185,11 +4470,70 @@ app.post('/result', async (req, res) => {
     });
   }
 
+  const escapedSymbolNumber = symbolNumber.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const symbolNumberPattern = new RegExp(`^\\s*${escapedSymbolNumber}\\s*$`, 'i');
   const cachedResult = getCachedResult(symbolNumber);
-  const result =
-    typeof cachedResult !== 'undefined'
-      ? cachedResult
-      : await Result.findOne({ symbolNumber }).lean();
+  let result = cachedResult;
+
+  // Saved public results are kept current when marks are saved, so normal
+  // searches can render directly without re-reading and recalculating marks.
+  if (typeof cachedResult === 'undefined') {
+    result = await Result.findOne({ symbolNumber }).lean();
+    if (!result) result = await Result.findOne({ symbolNumber: symbolNumberPattern }).lean();
+  }
+
+  // Older records may have marks but no saved public result. Rebuild those
+  // once as a compatibility fallback, then cache the result for later searches.
+  if (!result && typeof cachedResult === 'undefined') {
+    let student = await Student.findOne({ symbolNumber }).lean();
+    if (!student) student = await Student.findOne({ symbolNumber: symbolNumberPattern }).lean();
+    let latestMark = student
+      ? await MarkEntry.findOne({ student: student._id }).sort({ updatedAt: -1 }).lean()
+      : null;
+    if (!latestMark) latestMark = await MarkEntry.findOne({ symbolNumber: symbolNumberPattern }).sort({ updatedAt: -1 }).lean();
+    if (latestMark) {
+      const markOwnerQuery = student && String(latestMark.student) === String(student._id)
+        ? { student: student._id }
+        : { symbolNumber: symbolNumberPattern };
+      const savedMarks = await MarkEntry.find({
+        ...markOwnerQuery,
+        academicYear: latestMark.academicYear,
+        examType: latestMark.examType,
+      }).sort({ subjectName: 1 }).lean();
+      if (savedMarks.length) {
+        const subjects = savedMarks.map((mark) => {
+          const configured = getClassSectionSubjects(mark.class, mark.section)
+            .find((item) => normalizeSubjectName(item.name) === normalizeSubjectName(mark.subjectName));
+          return {
+            name: mark.subjectName,
+            mode: configured?.mode || inferSubjectMode(mark.subjectName),
+            credit: mark.credit ?? configured?.credit ?? 4,
+            th: mark.theory,
+            pr: mark.practical,
+          };
+        });
+        const calculated = calculateResult(subjects);
+        result = {
+          symbolNumber,
+          studentName: student?.studentName || symbolNumber,
+          class: latestMark.class,
+          section: latestMark.section,
+          examType: `${latestMark.examType} (${latestMark.academicYear})`,
+          subjects: calculated.subjects,
+          totalObtained: calculated.totalObtained,
+          totalMax: calculated.totalMax,
+          percentage: calculated.percentage,
+          overallGrade: calculated.overallGrade,
+          overallGPA: calculated.overallGPA,
+        };
+        await Result.updateOne(
+          { symbolNumber },
+          { $set: result },
+          { upsert: true }
+        );
+      }
+    }
+  }
   if (typeof cachedResult === 'undefined') {
     setCachedResult(symbolNumber, result || null);
   }
@@ -4252,6 +4596,11 @@ app.get(['/admin/login', '/admin/login/'], (req, res) => {
     renderAdminLogin(res, getAdminLoginMessage(req), 200, {
       nextTarget: req.query.next,
       reauthRequired: req.query.reauth === '1',
+      successMessage: req.query.passwordreset === '1'
+        ? (req.query.passwordnotification === '1'
+          ? 'Password changed successfully. A notification was sent to the configured admin email.'
+          : 'Password changed successfully, but the notification email could not be sent.')
+        : '',
       singleTabConflict: req.query.singletab === '1',
     });
 
@@ -4272,6 +4621,191 @@ app.get(['/admin/login', '/admin/login/'], (req, res) => {
   }
 
   return renderPage();
+});
+
+app.get('/admin/forgot-password', async (req, res) => {
+  if (req.session?.adminPasswordResetFlash) {
+    const flash = req.session.adminPasswordResetFlash;
+    delete req.session.adminPasswordResetFlash;
+    return renderAdminPasswordReset(res, flash);
+  }
+  if (req.session?.passwordResetAdminId && Number(req.session.passwordResetExpiresAt) > Date.now()) {
+    const admin = await Admin.findById(req.session.passwordResetAdminId).select('username').lean();
+    if (admin) return renderAdminPasswordReset(res, { username: admin.username, step: 'password' });
+  }
+  return renderAdminPasswordReset(res, {
+    username: req.query.username,
+    step: ['code', 'change'].includes(req.query.step) ? req.query.step : 'request',
+  });
+});
+
+app.post('/admin/change-password-request', async (req, res) => {
+  const username = String(req.body.username || '').trim().toLowerCase();
+  const currentPassword = String(req.body.currentPassword || '');
+  const ipKey = getClientIp(req);
+  const ipIsLimited = isRateLimited(adminPasswordResetIpAttempts, ipKey, 5, LOGIN_RATE_LIMIT_WINDOW_MS);
+  if (!ipIsLimited) registerRateLimitedAttempt(adminPasswordResetIpAttempts, ipKey, LOGIN_RATE_LIMIT_WINDOW_MS);
+  const genericError = 'The username or current password is incorrect, or email verification is unavailable.';
+  if (!username || !currentPassword || ipIsLimited || !isApprovedAdminIdentity(username)) {
+    return redirectAdminPasswordReset(req, res, { username, step: 'change', error: genericError, statusCode: ipIsLimited ? 429 : 200 });
+  }
+
+  const admin = await Admin.findOne({ username });
+  const passwordMatches = await bcrypt.compare(currentPassword, admin?.passwordHash || ADMIN_PASSWORD_FALLBACK_HASH);
+  if (!admin || !passwordMatches || !isAdmissionMailerConfigured() || !ADMIN_PASSWORD_RESET_EMAIL) {
+    logAdminSecurityEvent('password-change-verification-denied', req, `username=${username}`);
+    return redirectAdminPasswordReset(req, res, { username, step: 'change', error: genericError });
+  }
+
+  const cooldownKey = `${ipKey}:${username}`;
+  if (Date.now() < (adminPasswordResetCooldowns.get(cooldownKey) || 0)) {
+    return redirectAdminPasswordReset(req, res, { username, step: 'change', error: 'Please wait before requesting another verification code.' });
+  }
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  admin.passwordResetCodeHash = hashAdminPasswordResetCode(code);
+  admin.passwordResetExpiresAt = new Date(Date.now() + 2 * 60 * 1000);
+  admin.passwordResetAttempts = 0;
+  await admin.save();
+  const delivery = enqueueOutboundMail({
+    from: ADMISSION_EMAIL_FROM,
+    to: ADMIN_PASSWORD_RESET_EMAIL,
+    subject: 'Admin password change verification code',
+    ...buildAdminVerificationEmail({
+      heading: 'Confirm your password change',
+      intro: 'Use this one-time code to continue changing the admin password.',
+      code,
+    }),
+  }, 'admin password change verification');
+  const sent = delivery ? await delivery : false;
+  if (!sent) {
+    admin.passwordResetCodeHash = '';
+    admin.passwordResetExpiresAt = null;
+    await admin.save();
+    return redirectAdminPasswordReset(req, res, { username, step: 'change', error: 'Could not send the verification email. Please try again later.' });
+  }
+  adminPasswordResetCooldowns.set(cooldownKey, Date.now() + 60 * 1000);
+  logAdminSecurityEvent('password-change-code-sent', req, `username=${username}`);
+  return redirectAdminPasswordReset(req, res, {
+    username,
+    step: 'code',
+    message: 'Current password confirmed. A verification code was sent to the configured admin email.',
+  });
+});
+
+app.post('/admin/forgot-password', async (req, res) => {
+  const username = String(req.body.username || '').trim().toLowerCase();
+  const cooldownKey = `${getClientIp(req)}:${username}`;
+  const cooldownUntil = adminPasswordResetCooldowns.get(cooldownKey) || 0;
+  const genericMessage = 'If this admin account is registered, a verification code has been sent to the configured password reset email.';
+  const ipKey = getClientIp(req);
+  const ipIsLimited = isRateLimited(adminPasswordResetIpAttempts, ipKey, 5, LOGIN_RATE_LIMIT_WINDOW_MS);
+  if (!ipIsLimited) registerRateLimitedAttempt(adminPasswordResetIpAttempts, ipKey, LOGIN_RATE_LIMIT_WINDOW_MS);
+
+  if (username && !ipIsLimited && Date.now() >= cooldownUntil && isAdmissionMailerConfigured() && ADMIN_PASSWORD_RESET_EMAIL) {
+    const admin = await Admin.findOne({ username });
+    if (admin) {
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+      admin.passwordResetCodeHash = hashAdminPasswordResetCode(code);
+      admin.passwordResetExpiresAt = new Date(Date.now() + 2 * 60 * 1000);
+      admin.passwordResetAttempts = 0;
+      await admin.save();
+      const delivery = enqueueOutboundMail({
+        from: ADMISSION_EMAIL_FROM,
+        to: ADMIN_PASSWORD_RESET_EMAIL,
+        subject: 'Admin password reset code',
+        ...buildAdminVerificationEmail({
+          heading: 'Reset your admin password',
+          intro: 'Use this one-time code to securely reset the Kankai Secondary School admin password.',
+          code,
+        }),
+      }, 'admin password reset code');
+      const sent = delivery ? await delivery : false;
+      if (sent) {
+        adminPasswordResetCooldowns.set(cooldownKey, Date.now() + 60 * 1000);
+        logAdminSecurityEvent('password-reset-code-sent', req, `username=${username}`);
+      } else {
+        admin.passwordResetCodeHash = '';
+        admin.passwordResetExpiresAt = null;
+        await admin.save();
+      }
+    }
+  }
+
+  return redirectAdminPasswordReset(req, res, { username, step: 'code', message: genericMessage });
+});
+
+app.post('/admin/verify-reset-code', async (req, res) => {
+  const username = String(req.body.username || '').trim().toLowerCase();
+  const code = String(req.body.code || '').trim();
+  if (!/^\d{6}$/.test(code)) {
+    return redirectAdminPasswordReset(req, res, { username, step: 'code', error: 'Enter the 6-digit verification code.' });
+  }
+
+  const admin = await Admin.findOne({ username });
+  if (!admin || !admin.passwordResetCodeHash || !admin.passwordResetExpiresAt || admin.passwordResetExpiresAt.getTime() < Date.now() || admin.passwordResetAttempts >= 5) {
+    return redirectAdminPasswordReset(req, res, { username, step: 'code', error: 'That code is invalid or expired. Request a new code.' });
+  }
+  if (!timingSafeEqualString(admin.passwordResetCodeHash, hashAdminPasswordResetCode(code))) {
+    admin.passwordResetAttempts += 1;
+    if (admin.passwordResetAttempts >= 5) {
+      admin.passwordResetCodeHash = '';
+      admin.passwordResetExpiresAt = null;
+    }
+    await admin.save();
+    return redirectAdminPasswordReset(req, res, { username, step: 'code', error: 'That code is invalid or expired. Request a new code.' });
+  }
+
+  admin.passwordResetCodeHash = '';
+  admin.passwordResetExpiresAt = null;
+  admin.passwordResetAttempts = 0;
+  await admin.save();
+  req.session.passwordResetAdminId = admin._id.toString();
+  req.session.passwordResetExpiresAt = Date.now() + 5 * 60 * 1000;
+  await saveSession(req);
+  return redirectAdminPasswordReset(req, res, { username, step: 'password', message: 'Code verified. Choose a new password.' });
+});
+
+app.post('/admin/reset-password', async (req, res) => {
+  const username = String(req.body.username || '').trim().toLowerCase();
+  const password = String(req.body.password || '');
+  const passwordConfirm = String(req.body.passwordConfirm || '');
+  if (!req.session?.passwordResetAdminId || Number(req.session.passwordResetExpiresAt) < Date.now()) {
+    return redirectAdminPasswordReset(req, res, { username, step: 'code', error: 'Verify a current code before changing the password.' });
+  }
+  const admin = await Admin.findById(req.session.passwordResetAdminId);
+  if (!admin || admin.username !== username) {
+    delete req.session.passwordResetAdminId;
+    delete req.session.passwordResetExpiresAt;
+    return redirectAdminPasswordReset(req, res, { username, step: 'request', error: 'The password reset session expired. Request a new code.' });
+  }
+  if (password.length < 12) {
+    return redirectAdminPasswordReset(req, res, { username, step: 'password', error: 'Choose a password with at least 12 characters.' });
+  }
+  if (password !== passwordConfirm) {
+    return redirectAdminPasswordReset(req, res, { username, step: 'password', error: 'The passwords do not match.' });
+  }
+
+  admin.passwordHash = await bcrypt.hash(password, ADMIN_PASSWORD_HASH_ROUNDS);
+  admin.passwordResetCodeHash = '';
+  admin.passwordResetExpiresAt = null;
+  admin.passwordResetAttempts = 0;
+  await admin.save();
+  delete req.session.passwordResetAdminId;
+  delete req.session.passwordResetExpiresAt;
+  await saveSession(req);
+  for (const key of adminPasswordResetCooldowns.keys()) {
+    if (key.endsWith(`:${username}`)) adminPasswordResetCooldowns.delete(key);
+  }
+  const notification = enqueueOutboundMail({
+    from: ADMISSION_EMAIL_FROM,
+    to: ADMIN_PASSWORD_RESET_EMAIL,
+    subject: 'Admin password changed successfully',
+    text: `The Kankai Secondary School admin password for username ${username} was changed successfully. If you did not make this change, contact the school administrator immediately.`,
+    html: `<div style="font-family:Arial,sans-serif;color:#17324a;line-height:1.6"><h2>Password changed successfully</h2><p>The admin password for <strong>${username}</strong> was changed successfully.</p><p>If you did not make this change, contact the school administrator immediately.</p></div>`,
+  }, 'admin password changed notification');
+  const notificationSent = notification ? await notification.catch(() => false) : false;
+  logAdminSecurityEvent('password-reset-completed', req, `username=${username}`);
+  return res.redirect(`/admin/login?passwordreset=1&passwordnotification=${notificationSent ? '1' : '0'}`);
 });
 
 app.post('/admin/login', async (req, res) => {
@@ -4299,19 +4833,20 @@ app.post('/admin/login', async (req, res) => {
     );
     return renderAdminLogin(
       res,
-      `Too many failed attempts. Please wait ${waitSeconds} seconds and try again.`,
+      'Too many failed attempts. Please wait for the countdown before trying again.',
       429,
       {
         nextTarget,
         reauthRequired: req.query.reauth === '1',
         singleTabConflict: singleTabTakeoverRequested,
+        lockoutSeconds: waitSeconds,
       }
     );
   }
 
   if (!isApprovedAdminIdentity(username)) {
-    registerLoginFailure(loginAttemptKey);
-    registerLoginFailure(ipAttemptKey);
+    registerLoginFailure(loginAttemptKey, LOGIN_RATE_LIMIT_MAX_ATTEMPTS);
+    registerLoginFailure(ipAttemptKey, LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS);
     logAdminSecurityEvent('login-denied-unapproved-identity', req, `username=${username || 'unknown'}`);
     return renderAdminLogin(res, 'Invalid username or password.', 401, {
       nextTarget,
@@ -4327,8 +4862,8 @@ app.post('/admin/login', async (req, res) => {
   );
 
   if (!admin || !passwordMatches) {
-    registerLoginFailure(loginAttemptKey);
-    registerLoginFailure(ipAttemptKey);
+    registerLoginFailure(loginAttemptKey, LOGIN_RATE_LIMIT_MAX_ATTEMPTS);
+    registerLoginFailure(ipAttemptKey, LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS);
     logAdminSecurityEvent('login-failed', req, `username=${username || 'unknown'}`);
     return renderAdminLogin(res, 'Invalid username or password.', 401, {
       nextTarget,
@@ -4445,6 +4980,29 @@ app.get('/admin/dashboard', requireAdmin, requireFreshAdminDashboardAuth, async 
   const totalResults = await Result.countDocuments();
   const latestResults = await Result.find().sort({ createdAt: -1 }).limit(latestLimit).lean();
   const popupSettings = await getPopupSettings();
+  let mongodbStorage = null;
+  try {
+    const stats = await mongoose.connection.db.stats();
+    const usedBytes = Math.max(0, Number(stats.totalSize || (Number(stats.storageSize || 0) + Number(stats.indexSize || 0))) || 0);
+    const remainingBytes = Math.max(0, MONGODB_STORAGE_LIMIT_BYTES - usedBytes);
+    const usedPercentExact = Math.min(100, Math.max(0, (usedBytes / MONGODB_STORAGE_LIMIT_BYTES) * 100));
+    const remainingPercentExact = 100 - usedPercentExact;
+    const formatBytes = (bytes) => {
+      const mb = bytes / (1024 * 1024);
+      return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`;
+    };
+    mongodbStorage = {
+      usedLabel: formatBytes(usedBytes),
+      remainingLabel: formatBytes(remainingBytes),
+      limitLabel: formatBytes(MONGODB_STORAGE_LIMIT_BYTES),
+      usedPercent: usedPercentExact,
+      usedPercentDisplay: usedPercentExact.toFixed(1),
+      remainingPercentDisplay: remainingPercentExact.toFixed(1),
+      levelClass: usedPercentExact >= 75 ? 'is-critical' : usedPercentExact >= 50 ? 'is-warning' : '',
+    };
+  } catch (error) {
+    console.warn('MongoDB storage stats unavailable for admin dashboard:', error.message);
+  }
 
   res.render('admin/dashboard', {
     title: 'Admin Dashboard',
@@ -4452,6 +5010,7 @@ app.get('/admin/dashboard', requireAdmin, requireFreshAdminDashboardAuth, async 
     latestResults,
     latestLimit,
     popupSettings,
+    mongodbStorage,
     message: String(req.query.message || ''),
   });
 });
@@ -4615,12 +5174,36 @@ app.get('/api/index-popup-settings', async (req, res) => {
   res.json(popupSettings);
 });
 
+app.get('/api/school-info', async (req, res) => {
+  const popupSettings = await getPopupSettings();
+  res.set('Cache-Control', 'no-store');
+  res.json(popupSettings.schoolInfo);
+});
+
 app.get('/api/notices', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const requestedLimit = Number.parseInt(req.query.limit, 10);
   const limit = Number.isFinite(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 50) : 20;
-  const notices = await getManagedNotices({ activeOnly: true, limit });
-  res.json(notices.map(mapNoticeForPublic));
+  const year = /^\d{4}$/.test(String(req.query.year || '')) ? String(req.query.year) : '';
+  const notices = await getManagedNotices({ activeOnly: true, limit, year });
+  // The public notice gallery is intentionally image-first: notices without a
+  // photograph remain available to administrators but are not published here.
+  res.json(notices.filter((notice) => sanitizeNoticeImagePath(notice?.imagePath)).map(mapNoticeForPublic));
+});
+
+app.get('/api/notices/years', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  const dates = await Notice.distinct('publishedOn', { active: true });
+  const years = [...new Set(dates.map((date) => String(date || '').slice(0, 4)).filter((year) => /^\d{4}$/.test(year)))].sort().reverse();
+  res.json(years);
+});
+
+app.get('/api/notices/latest', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  const notice = await Notice.findOne({ active: true, imagePath: { $exists: true, $ne: '' } })
+    .sort({ publishedOn: -1, updatedAt: -1 })
+    .lean();
+  res.json(notice && sanitizeNoticeImagePath(notice.imagePath) ? [mapNoticeForPublic(notice)] : []);
 });
 
 app.get('/api/teachers', (req, res) => {
@@ -4710,65 +5293,33 @@ app.post('/api/admission-request', async (req, res) => {
   };
 
   let savedRequest = null;
+  let storedFiles = {};
   try {
-    savedRequest = saveAdmissionRequest(submission);
+    storedFiles.latestGradeSheet = await storeAdmissionFile(
+      latestGradeSheet.buffer,
+      getSafeAdmissionFileName(latestGradeSheet, 'latest-grade-sheet'),
+      latestGradeSheet.mimetype
+    );
+    storedFiles.studentPhoto = await storeAdmissionFile(
+      studentPhoto.buffer,
+      getSafeAdmissionFileName(studentPhoto, 'student-photo'),
+      studentPhoto.mimetype
+    );
+    savedRequest = saveAdmissionRequest(submission, storedFiles);
+    await AdmissionRequest.create({ ...savedRequest, requestId: savedRequest.id, submittedAt: new Date(savedRequest.submittedAt) });
   } catch (error) {
     console.error('Failed to save admission request:', error);
+    await removeAdmissionFiles(storedFiles).catch((cleanupError) => console.error('Failed to clean up admission files:', cleanupError));
+    if (savedRequest?.id) {
+      fs.rmSync(path.join(ADMISSION_REQUESTS_DIR, savedRequest.id), { recursive: true, force: true });
+    }
     return res.status(500).json({
       error: 'Unable to save the admission request right now. Please contact the school office directly.',
     });
   }
 
-  const { subject, text, html } = buildAdmissionMailPayload(submission);
-
-  if (!isAdmissionMailerConfigured() || (!isGmailSmtpHost(SMTP_HOST) && admissionMailerAuthFailed)) {
-    return res.status(503).json({
-      error: 'Admission request was saved, but Gmail is not configured correctly yet.',
-      requestId: savedRequest.id,
-    });
-  }
-
-  const delivery = enqueueOutboundMail(
-    {
-      from: ADMISSION_EMAIL_FROM,
-      to: ADMISSION_EMAIL_TO,
-      replyTo: email,
-      subject,
-      text,
-      html,
-      attachments: [
-        {
-          filename: path.basename(latestGradeSheet.originalname || 'latest-grade-sheet'),
-          content: latestGradeSheet.buffer,
-          contentType: latestGradeSheet.mimetype,
-        },
-        {
-          filename: path.basename(studentPhoto.originalname || 'student-photo'),
-          content: studentPhoto.buffer,
-          contentType: studentPhoto.mimetype,
-        },
-      ],
-    },
-    'admission request email'
-  );
-
-  if (!delivery) {
-    return res.status(503).json({
-      error: 'Admission request was saved, but the Gmail queue is busy. Please try again in a moment.',
-      requestId: savedRequest.id,
-    });
-  }
-
-  const delivered = await delivery;
-  if (!delivered) {
-    return res.status(502).json({
-      error: 'Admission request was saved, but Gmail delivery failed. Please check the server console.',
-      requestId: savedRequest.id,
-    });
-  }
-
   return res.json({
-    message: 'Admission request received and emailed successfully.',
+    message: 'Admission request received successfully.',
     requestId: savedRequest.id,
   });
 });
@@ -5407,6 +5958,11 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
     : requestedSection;
   const placementInput = String(req.body.departmentPosition || '').trim();
   const departmentPosition = placementInput ? Number(placementInput) : null;
+  const includeAdministrative = section === 'faculty' && req.body.additionalSection === 'administrative';
+  const facultyPlacementInput = String(req.body.facultyPosition || '').trim();
+  const facultyPosition = facultyPlacementInput ? Number(facultyPlacementInput) : null;
+  const administrativePlacementInput = String(req.body.administrativePosition || '').trim();
+  const administrativePosition = administrativePlacementInput ? Number(administrativePlacementInput) : null;
   const isManagementSection = section === 'management';
   const managementCommitteeRoles = ['Chairperson', 'Member', 'Member Secretary'];
   const isManagementRole = managementCommitteeRoles.includes(role);
@@ -5448,6 +6004,28 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
       })
     );
   }
+  if (
+    facultyPlacementInput &&
+    (!Number.isInteger(facultyPosition) || facultyPosition < 1)
+  ) {
+    return res.redirect(
+      buildTeacherAdminRedirect({
+        error: 'Faculty position must be a whole number starting from 1.',
+        editId,
+      })
+    );
+  }
+  if (
+    administrativePlacementInput &&
+    (!Number.isInteger(administrativePosition) || administrativePosition < 1)
+  ) {
+    return res.redirect(
+      buildTeacherAdminRedirect({
+        error: 'Administrative Staff position must be a whole number starting from 1.',
+        editId,
+      })
+    );
+  }
   if (!name || !role || (!isManagementSection && (!experience || !department || !email))) {
     return res.redirect(
       buildTeacherAdminRedirect({
@@ -5460,6 +6038,19 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
   }
 
   const teachers = loadTeachers();
+  teachers.forEach((teacher) => {
+    const savedFacultyOrder = Number(teacher?.facultyOrder);
+    const existingSectionOrder = Number(teacher?.departmentOrder);
+    if (
+      inferTeacherSection(teacher) === 'administrative' &&
+      inferTeacherAcademicDepartment(teacher) &&
+      (!Number.isFinite(savedFacultyOrder) || savedFacultyOrder < 1) &&
+      Number.isFinite(existingSectionOrder) &&
+      existingSectionOrder > 0
+    ) {
+      teacher.facultyOrder = existingSectionOrder;
+    }
+  });
   const normalizedName = name.toLowerCase();
   const normalizedRole = role.toLowerCase();
   const normalizedQualification = qualification.toLowerCase();
@@ -5519,6 +6110,7 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
       name,
       role,
       section: section || inferTeacherSection(existingTeacher),
+      additionalSections: includeAdministrative ? ['administrative'] : [],
       qualification,
       experience,
       email,
@@ -5533,10 +6125,18 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
     Object.keys(nextTeacher).forEach((key) => {
       if (!nextTeacher[key]) delete nextTeacher[key];
     });
+    if (!includeAdministrative) {
+      delete nextTeacher.additionalSections;
+      delete nextTeacher.administrativeOrder;
+    }
 
     teachers[teacherIndex] = nextTeacher;
-    if (departmentPosition) {
-      applyTeacherSectionPlacement(teachers, nextTeacher, departmentPosition);
+    applyTeacherSectionPlacement(teachers, nextTeacher, departmentPosition);
+    if (section === 'administrative' && inferTeacherAcademicDepartment(nextTeacher)) {
+      applyTeacherSectionPlacement(teachers, nextTeacher, facultyPosition, 'faculty');
+    }
+    if (includeAdministrative) {
+      applyTeacherSectionPlacement(teachers, nextTeacher, administrativePosition, 'administrative');
     }
     saveTeachers(teachers);
 
@@ -5562,6 +6162,7 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
     name,
     role,
     section: section || 'faculty',
+    additionalSections: includeAdministrative ? ['administrative'] : [],
     qualification,
     experience,
     email,
@@ -5575,6 +6176,12 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
   });
 
   applyTeacherSectionPlacement(teachers, teacher, departmentPosition);
+  if (section === 'administrative' && inferTeacherAcademicDepartment(teacher)) {
+    applyTeacherSectionPlacement(teachers, teacher, facultyPosition, 'faculty');
+  }
+  if (includeAdministrative) {
+    applyTeacherSectionPlacement(teachers, teacher, administrativePosition, 'administrative');
+  }
 
   let insertIndex = -1;
   teachers.forEach((existingTeacher, index) => {
@@ -5624,7 +6231,19 @@ app.post('/admin/teachers/delete', requireAdmin, (req, res) => {
   return res.redirect(`/admin/teachers?message=${encodeURIComponent(message)}`);
 });
 
-app.post('/admin/notices', requireAdmin, async (req, res) => {
+app.post(
+  '/admin/notices',
+  requireAdmin,
+  async (req, res) => {
+  if (req.noticeUploadError) {
+    const error = req.noticeUploadError;
+    const noticeId = String(req.body?.id || '').trim();
+    const uploadMessage = error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE'
+      ? 'Notice images must be smaller than 8 MB.'
+      : error.message || 'Unable to read the notice image.';
+    return res.redirect(buildNoticeAdminRedirect({ error: uploadMessage, editId: noticeId }));
+  }
+
   const noticeId = String(req.body.id || '').trim();
   const title = String(req.body.title || '').trim().slice(0, 120);
   const message = String(req.body.message || '').trim().slice(0, 720);
@@ -5660,20 +6279,56 @@ app.post('/admin/notices', requireAdmin, async (req, res) => {
       );
     }
 
-    const existingNotice = await Notice.findById(noticeId).select('_id').lean();
+    const existingNotice = await Notice.findById(noticeId).select('_id imagePath').lean();
     if (!existingNotice) {
       return res.redirect(
         buildNoticeAdminRedirect({ error: 'Notice not found.', editId: noticeId })
       );
     }
 
-    await Notice.findByIdAndUpdate(noticeId, { $set: payload });
+    const previousImagePath = sanitizeNoticeImagePath(existingNotice.imagePath);
+    if (!req.file && (!previousImagePath || req.body.removeImage === 'on')) {
+      return res.redirect(
+        buildNoticeAdminRedirect({
+          error: 'Every public notice needs a picture. Upload a replacement before removing the current one.',
+          editId: noticeId,
+        })
+      );
+    }
+    let nextImagePath = req.body.removeImage === 'on' ? '' : previousImagePath;
+    try {
+      if (req.file) {
+        nextImagePath = saveNoticeImage(req.file);
+      }
+      payload.imagePath = nextImagePath;
+      await Notice.findByIdAndUpdate(noticeId, { $set: payload });
+    } catch (error) {
+      if (nextImagePath && nextImagePath !== previousImagePath) deleteNoticeImage(nextImagePath);
+      console.error('Failed to update notice:', error);
+      return res.redirect(
+        buildNoticeAdminRedirect({ error: 'Unable to save the notice right now.', editId: noticeId })
+      );
+    }
+    if (previousImagePath && previousImagePath !== nextImagePath) deleteNoticeImage(previousImagePath);
     return res.redirect(buildNoticeAdminRedirect({ message: 'Notice updated successfully.' }));
   }
 
-  await Notice.create(payload);
+  try {
+    if (!req.file) {
+      return res.redirect(
+        buildNoticeAdminRedirect({ error: 'A notice picture is required before publishing.' })
+      );
+    }
+    payload.imagePath = req.file ? saveNoticeImage(req.file) : '';
+    await Notice.create(payload);
+  } catch (error) {
+    if (payload.imagePath) deleteNoticeImage(payload.imagePath);
+    console.error('Failed to create notice:', error);
+    return res.redirect(buildNoticeAdminRedirect({ error: 'Unable to save the notice right now.' }));
+  }
   return res.redirect(buildNoticeAdminRedirect({ message: 'Notice added successfully.' }));
-});
+  }
+);
 
 app.post('/admin/notices/latest-updates', requireAdmin, async (req, res) => {
   const current = await getPopupSettings();
@@ -5691,6 +6346,28 @@ app.post('/admin/notices/latest-updates', requireAdmin, async (req, res) => {
   return res.redirect('/admin/notices?message=Latest%20updates%20saved%20successfully.');
 });
 
+app.post('/admin/notices/school-info', requireAdmin, async (req, res) => {
+  const current = await getPopupSettings();
+  const source = req.body || {};
+  const schoolInfo = {
+    admissionSession: String(source.admissionSession || '').trim().slice(0, 80),
+    address: normalizeSchoolAddressText(source.address, current.schoolInfo.address, 200),
+    schoolPhone: sanitizeText(source.schoolPhone, current.schoolInfo.schoolPhone, 40),
+    principalPhone: sanitizeText(source.principalPhone, current.schoolInfo.principalPhone, 40),
+    email: sanitizeText(source.email, current.schoolInfo.email, 120),
+    officeHours: sanitizeText(source.officeHours, current.schoolInfo.officeHours, 120),
+  };
+
+  await PopupSettings.findOneAndUpdate(
+    { key: 'main' },
+    { $set: { schoolInfo } },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
+  popupSettingsCache.value = null;
+  popupSettingsCache.expiresAt = 0;
+  return res.redirect('/admin/notices?message=School%20information%20saved%20successfully.');
+});
+
 app.post('/admin/notices/delete', requireAdmin, async (req, res) => {
   const noticeId = String(req.body.id || '').trim();
   if (!noticeId || !mongoose.Types.ObjectId.isValid(noticeId)) {
@@ -5702,104 +6379,409 @@ app.post('/admin/notices/delete', requireAdmin, async (req, res) => {
     return res.redirect('/admin/notices?error=Notice%20not%20found.');
   }
 
+  deleteNoticeImage(deletedNotice.imagePath);
   return res.redirect('/admin/notices?message=Notice%20deleted%20successfully.');
 });
 
-app.get('/admin/add-result', requireAdmin, (req, res) => {
-  res.render('admin/add-result', {
-    title: 'Add Result',
-    error: '',
-    success: '',
-    formData: buildFormData({ subjectCount: MIN_SUBJECTS }),
-  });
-});
-
-async function saveResultHandler(req, res) {
-  const formData = buildFormData(req.body);
-  const subjectCount = clampSubjectCount(formData.subjectCount);
-
-  const symbolNumber = formData.symbolNumber.trim().toUpperCase();
-  const studentName = formData.studentName.trim();
-  const className = formData.class.trim();
-  const section = formData.section.trim().toUpperCase().replace(/^SECTION\s*/i, '');
-  const examType = formData.examType.trim() || 'First term';
-  const dateOfBirth = formData.dateOfBirth.trim();
-
-  if (!symbolNumber || !studentName || !className) {
-    return res.status(400).render('admin/add-result', {
-      title: 'Add Result',
-      error: 'Symbol number, student name, and class are required.',
-      success: '',
-      formData,
-    });
+const marksApi = (handler) => async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    await handler(req, res);
+  } catch (error) {
+    console.error('Marks management request failed:', error);
+    if (!res.headersSent) res.status(500).json({ error: 'The marks request could not be completed.' });
   }
+};
 
-  const duplicate = await Result.findOne({ symbolNumber });
-  if (duplicate) {
-    return res.status(409).render('admin/add-result', {
-      title: 'Add Result',
-      error: 'Duplicate symbol number. Please use a unique symbol number.',
-      success: '',
-      formData,
-    });
+function createStudentWorkbookTemplate() {
+  const entries = [
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ['xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Students" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'],
+    ['xl/worksheets/sheet1.xml', '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Symbol Number</t></is></c><c r="B1" t="inlineStr"><is><t>Student Name</t></is></c><c r="C1" t="inlineStr"><is><t>Roll Number</t></is></c><c r="D1" t="inlineStr"><is><t>Class</t></is></c><c r="E1" t="inlineStr"><is><t>Section</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>10201</t></is></c><c r="B2" t="inlineStr"><is><t>Example Student</t></is></c><c r="C2"><v>1</v></c><c r="D2" t="inlineStr"><is><t>Class 10</t></is></c><c r="E2" t="inlineStr"><is><t>A</t></is></c></row></sheetData></worksheet>'],
+  ];
+  const crc32 = (buffer) => {
+    let crc = 0xffffffff;
+    for (const byte of buffer) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const local = []; const central = []; let localOffset = 0;
+  for (const [name, content] of entries) {
+    const fileName = Buffer.from(name); const data = Buffer.from(content); const crc = crc32(data);
+    const header = Buffer.alloc(30); header.writeUInt32LE(0x04034b50); header.writeUInt16LE(20, 4); header.writeUInt16LE(0, 6); header.writeUInt16LE(0, 8); header.writeUInt32LE(crc, 14); header.writeUInt32LE(data.length, 18); header.writeUInt32LE(data.length, 22); header.writeUInt16LE(fileName.length, 26);
+    local.push(header, fileName, data);
+    const directory = Buffer.alloc(46); directory.writeUInt32LE(0x02014b50); directory.writeUInt16LE(20, 4); directory.writeUInt16LE(20, 6); directory.writeUInt16LE(0, 8); directory.writeUInt16LE(0, 10); directory.writeUInt32LE(crc, 16); directory.writeUInt32LE(data.length, 20); directory.writeUInt32LE(data.length, 24); directory.writeUInt16LE(fileName.length, 28); directory.writeUInt32LE(localOffset, 42);
+    central.push(directory, fileName); localOffset += header.length + fileName.length + data.length;
   }
-
-  const subjectInputs = parseSubjectInputs(req.body);
-
-  if (
-    subjectInputs.length < MIN_SUBJECTS ||
-    subjectInputs.length > MAX_SUBJECTS ||
-    subjectInputs.length !== subjectCount
-  ) {
-    return res.status(400).render('admin/add-result', {
-      title: 'Add Result',
-      error: `Please provide complete details for ${subjectCount} subjects (minimum ${MIN_SUBJECTS}, maximum ${MAX_SUBJECTS}).`,
-      success: '',
-      formData,
-    });
-  }
-
-  const calculated = calculateResult(subjectInputs);
-
-  await Result.create({
-    symbolNumber,
-    studentName,
-    class: className,
-    section,
-    examType,
-    dateOfBirth,
-    subjects: calculated.subjects,
-    totalObtained: calculated.totalObtained,
-    totalMax: calculated.totalMax,
-    percentage: calculated.percentage,
-    overallGrade: calculated.overallGrade,
-    overallGPA: calculated.overallGPA,
-  });
-  setCachedResult(symbolNumber, {
-    symbolNumber,
-    studentName,
-    class: className,
-    section,
-    examType,
-    dateOfBirth,
-    subjects: calculated.subjects,
-    totalObtained: calculated.totalObtained,
-    totalMax: calculated.totalMax,
-    percentage: calculated.percentage,
-    overallGrade: calculated.overallGrade,
-    overallGPA: calculated.overallGPA,
-  });
-
-  return res.render('admin/add-result', {
-    title: 'Add Result',
-    error: '',
-    success: 'Result saved successfully.',
-    formData: buildFormData({ subjectCount: MIN_SUBJECTS }),
-  });
+  const centralBuffer = Buffer.concat(central); const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(centralBuffer.length, 12); end.writeUInt32LE(localOffset, 16);
+  return Buffer.concat([...local, centralBuffer, end]);
 }
 
-app.post('/admin/save-result', requireAdmin, saveResultHandler);
-app.post('/admin/add-result', requireAdmin, saveResultHandler);
+app.get('/admin/marks', requireAdmin, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.render('admin/marks', { title: 'Marks Management', csrfToken: res.locals.csrfToken || '' });
+});
+
+app.get('/admin/students', requireAdmin, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.render('admin/students', { title: 'Student Roster', csrfToken: res.locals.csrfToken || '' });
+});
+
+app.get('/admin/api/students', requireAdmin, marksApi(async (req, res) => {
+  const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+  const limit = 50;
+  const filter = {};
+  if (req.query.class) filter.class = { $in: getClassAliases(req.query.class) };
+  if (req.query.section) filter.section = String(req.query.section).trim().toUpperCase();
+  if (req.query.search) {
+    const escaped = String(req.query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').slice(0, 50);
+    filter.$or = [{ symbolNumber: new RegExp(escaped, 'i') }, { rollNumber: new RegExp(escaped, 'i') }, { studentName: new RegExp(escaped, 'i') }];
+  }
+  const [students, total, rosterTotal] = await Promise.all([Student.find(filter).sort({ class: 1, section: 1, rollNumber: 1 }).skip((page - 1) * limit).limit(limit).lean(), Student.countDocuments(filter), Student.countDocuments({})]);
+  const symbols = students.map((student) => student.symbolNumber);
+  const legacyResults = symbols.length ? await Result.find({ symbolNumber: { $in: symbols } }).select('symbolNumber studentName').lean() : [];
+  const names = new Map(legacyResults.map((record) => [record.symbolNumber, record.studentName]));
+  res.json({ students: students.map((student) => ({ ...student, studentName: student.studentName || names.get(student.symbolNumber) || '' })), total, rosterTotal, page, pages: Math.max(1, Math.ceil(total / limit)) });
+}));
+
+app.post('/admin/api/students/:studentId/delete', requireAdmin, marksApi(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.studentId)) return res.status(400).json({ error: 'Choose a valid student record.' });
+  const student = await Student.findById(req.params.studentId).select('_id').lean();
+  if (!student) return res.status(404).json({ error: 'This student is no longer in the roster.' });
+  const marks = await MarkEntry.deleteMany({ student: student._id });
+  const removed = await Student.deleteOne({ _id: student._id });
+  if (!removed.deletedCount) return res.status(409).json({ error: 'The student record changed before it could be deleted. Reload the roster and try again.' });
+  res.json({ deleted: 1, deletedMarks: marks.deletedCount || 0 });
+}));
+
+app.post('/admin/api/students/delete-all', requireAdmin, marksApi(async (req, res) => {
+  const students = await Student.find({}).select('_id').lean();
+  const ids = students.map((student) => student._id);
+  if (!ids.length) return res.json({ deleted: 0, deletedMarks: 0 });
+  const marks = await MarkEntry.deleteMany({ student: { $in: ids } });
+  const removed = await Student.deleteMany({ _id: { $in: ids } });
+  res.json({ deleted: removed.deletedCount || 0, deletedMarks: marks.deletedCount || 0 });
+}));
+
+app.get('/admin/api/marks/classes', requireAdmin, marksApi(async (req, res) => {
+  const [roster, results] = await Promise.all([
+    Student.distinct('class'), Result.distinct('class'),
+  ]);
+  const configuredClasses = ['Class 9', 'Class 10', 'Class 11', 'Class 12'];
+  const classes = [...new Set([...configuredClasses, ...roster, ...results].map(normalizeClassName).filter(Boolean))];
+  classes.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  res.json({ classes });
+}));
+
+app.get('/admin/api/marks/sections', requireAdmin, marksApi(async (req, res) => {
+  const className = String(req.query.class || '').trim();
+  if (!className) return res.status(400).json({ error: 'Choose a class.' });
+  const classAliases = getClassAliases(className);
+  const [roster, results] = await Promise.all([
+    Student.distinct('section', { class: { $in: classAliases } }), Result.distinct('section', { class: { $in: classAliases } }),
+  ]);
+  const configuredSections = ['A', 'B', 'C'];
+  const sections = [...new Set([...configuredSections, ...roster, ...results].map((value) => String(value || '').trim().toUpperCase()).filter(Boolean))];
+  sections.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  res.json({ sections, rosterSections: roster.map((value) => String(value || '').trim().toUpperCase()).filter(Boolean) });
+}));
+
+app.get('/admin/api/marks/subjects', requireAdmin, marksApi(async (req, res) => {
+  const className = String(req.query.class || '').trim();
+  const section = String(req.query.section || '').trim().toUpperCase();
+  if (!className || !section) return res.status(400).json({ error: 'Choose a class and section.' });
+  const classAliases = getClassAliases(className);
+  const [results, configuredSubjects, savedSubjectCredits] = await Promise.all([
+    Result.find({ class: { $in: classAliases }, section }).select('subjects.name subjects.mode subjects.credit').lean(),
+    Promise.resolve(getClassSectionSubjects(className, section)),
+    MarkEntry.find({ class: { $in: classAliases }, section }).sort({ updatedAt: -1 }).lean(),
+  ]);
+  const subjects = new Map();
+  configuredSubjects.forEach((subject) => subjects.set(normalizeSubjectName(subject.name), subject));
+  results.forEach((result) => (result.subjects || []).forEach((subject) => {
+    const name = String(subject.name || '').trim();
+    if (name) {
+      const key = normalizeSubjectName(name);
+      const configured = subjects.get(key);
+      subjects.set(key, { name, mode: subject.mode || configured?.mode || inferSubjectMode(name), credit: subject.credit ?? configured?.credit ?? 4 });
+    }
+  }));
+  const savedCreditSubjects = new Set();
+  savedSubjectCredits.forEach((savedMark) => {
+    const key = normalizeSubjectName(savedMark.subjectName);
+    if (!savedCreditSubjects.has(key)) {
+      const existing = subjects.get(key) || { name: savedMark.subjectName, mode: inferSubjectMode(savedMark.subjectName) };
+      subjects.set(key, { ...existing, credit: savedMark.credit ?? existing.credit ?? 4 });
+      savedCreditSubjects.add(key);
+    }
+  });
+  res.json({ subjects: [...subjects.values()].sort((a, b) => a.name.localeCompare(b.name)) });
+}));
+
+app.get('/admin/api/marks/examinations', requireAdmin, marksApi(async (req, res) => {
+  const [resultExaminations, savedExaminations] = await Promise.all([
+    Result.distinct('examType'), MarkEntry.distinct('examType'),
+  ]);
+  const examinations = [...new Set([
+    'First term', 'Second term', 'Final',
+    ...resultExaminations, ...savedExaminations,
+  ].map((value) => String(value || '').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+  res.json({ examinations });
+}));
+
+app.get('/admin/api/marks/overview', requireAdmin, marksApi(async (req, res) => {
+  const selectedClass = String(req.query.class || 'all').trim();
+  const selectedSection = String(req.query.section || 'all').trim().toUpperCase();
+  const academicYear = String(req.query.academicYear || '').trim();
+  const examType = String(req.query.examType || '').trim();
+  if (!academicYear || !examType) return res.json({ ready: false, subjects: [] });
+  const [rosterClasses, resultClasses, rosterSections, resultSections] = await Promise.all([
+    Student.distinct('class'), Result.distinct('class'), Student.distinct('section'), Result.distinct('section'),
+  ]);
+  const classes = [...new Set(['Class 9', 'Class 10', 'Class 11', 'Class 12', ...rosterClasses, ...resultClasses].map(normalizeClassName).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const sections = [...new Set(['A', 'B', 'C', ...rosterSections, ...resultSections].map((value) => String(value || '').trim().toUpperCase()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const classFilter = selectedClass && selectedClass !== 'all' ? [selectedClass] : classes;
+  const sectionFilter = selectedSection && selectedSection !== 'ALL' ? [selectedSection] : sections;
+  const classQuery = { $in: [...new Set(classFilter.flatMap(getClassAliases))] };
+  const sectionQuery = { $in: sectionFilter };
+  const [roster, results, savedMarks] = await Promise.all([
+    Student.find({ class: classQuery, section: sectionQuery }).select('symbolNumber class section').lean(),
+    Result.find({ class: classQuery, section: sectionQuery, examType }).select('symbolNumber class section subjects.name subjects.th subjects.pr subjects.mode').lean(),
+    MarkEntry.find({ class: classQuery, section: sectionQuery, academicYear, examType }).select('symbolNumber class section subjectName').lean(),
+  ]);
+  const groups = new Map();
+  const ensureGroup = (className, section) => {
+    const key = `${className}\u0000${section}`;
+    if (!groups.has(key)) groups.set(key, { className, section, students: new Set(), subjects: new Map() });
+    return groups.get(key);
+  };
+  classFilter.forEach((className) => sectionFilter.forEach((section) => ensureGroup(className, section)));
+  roster.forEach((student) => { if (student.symbolNumber) ensureGroup(normalizeClassName(student.class), String(student.section || '').toUpperCase()).students.add(student.symbolNumber); });
+  results.forEach((result) => {
+    const group = ensureGroup(normalizeClassName(result.class), String(result.section || '').toUpperCase());
+    if (result.symbolNumber) group.students.add(result.symbolNumber);
+    (result.subjects || []).forEach((subject) => {
+      const name = String(subject.name || '').trim();
+      if (!name) return;
+      const key = name.toLocaleLowerCase();
+      if (!group.subjects.has(key)) group.subjects.set(key, { name, entered: new Set() });
+      if (result.symbolNumber) group.subjects.get(key).entered.add(result.symbolNumber);
+    });
+  });
+  savedMarks.forEach((mark) => {
+    const group = ensureGroup(normalizeClassName(mark.class), String(mark.section || '').toUpperCase());
+    const key = String(mark.subjectName || '').trim().toLocaleLowerCase();
+    if (!key) return;
+    if (mark.symbolNumber) group.students.add(mark.symbolNumber);
+    if (!group.subjects.has(key)) group.subjects.set(key, { name: mark.subjectName, entered: new Set() });
+    if (mark.symbolNumber) group.subjects.get(key).entered.add(mark.symbolNumber);
+  });
+  groups.forEach((group) => {
+    getClassSectionSubjects(group.className, group.section).forEach((subject) => {
+      const key = normalizeSubjectName(subject.name);
+      if (!group.subjects.has(key)) group.subjects.set(key, { name: subject.name, entered: new Set() });
+    });
+  });
+  const subjects = [];
+  let totalStudents = 0;
+  const uniqueStudents = new Set();
+  groups.forEach((group) => {
+    group.students.forEach((symbol) => uniqueStudents.add(`${group.className}\u0000${group.section}\u0000${symbol}`));
+    group.subjects.forEach((subject) => {
+      const total = group.students.size;
+      const entered = [...subject.entered].filter((symbol) => group.students.has(symbol)).length;
+      const status = entered === 0 ? 'Not Started' : total > 0 && entered >= total ? 'Completed' : 'In Progress';
+      subjects.push({ className: group.className, section: group.section, name: subject.name, entered, total, status, completion: total ? Math.min(100, Math.round(entered / total * 100)) : 0 });
+    });
+  });
+  totalStudents = uniqueStudents.size;
+  subjects.sort((a, b) => a.className.localeCompare(b.className, undefined, { numeric: true }) || a.section.localeCompare(b.section, undefined, { numeric: true }) || a.name.localeCompare(b.name));
+  res.json({ ready: true, scope: selectedClass === 'all' ? 'All classes' : selectedClass, totalStudents, totalSubjects: subjects.length, trackedAssignments: subjects.length, completedSubjects: subjects.filter((item) => item.status === 'Completed').length, pendingSubjects: subjects.filter((item) => item.status === 'Not Started').length, incompleteEntries: subjects.filter((item) => item.status === 'In Progress').length, subjects });
+}));
+
+app.get('/admin/api/marks/students', requireAdmin, marksApi(async (req, res) => {
+  const { class: className, section, academicYear, examType, subject } = req.query;
+  if (![className, section, academicYear, examType, subject].every((value) => String(value || '').trim())) return res.status(400).json({ error: 'Complete all marks selections.' });
+  const students = await Student.find({ class: { $in: getClassAliases(className) }, section: String(section).trim().toUpperCase() })
+    .sort({ rollNumber: 1, _id: 1 }).limit(1000).lean();
+  const marks = await MarkEntry.find({ class: String(className).trim(), section: String(section).trim().toUpperCase(), academicYear: String(academicYear).trim(), examType: String(examType).trim(), subjectName: String(subject).trim() }).lean();
+  const byStudent = new Map(marks.map((mark) => [String(mark.student), mark]));
+  const allMarks = await MarkEntry.find({ class: String(className).trim(), section: String(section).trim().toUpperCase(), academicYear: String(academicYear).trim(), examType: String(examType).trim(), subjectName: String(subject).trim() }).populate('enteredBy', 'username').sort({ updatedAt: -1 }).limit(1).lean();
+  const count = students.filter((student) => byStudent.has(String(student._id))).length;
+  const legacyResults = students.length ? await Result.find({ symbolNumber: { $in: students.map((student) => student.symbolNumber) } }).select('symbolNumber studentName').lean() : [];
+  const legacyNames = new Map(legacyResults.map((record) => [record.symbolNumber, record.studentName]));
+  res.json({ students: students.map((student) => ({ id: String(student._id), symbolNumber: student.symbolNumber, rollNumber: student.rollNumber, studentName: student.studentName || legacyNames.get(student.symbolNumber) || '', mark: byStudent.get(String(student._id)) || null })), totalStudents: students.length, enteredCount: count, completion: students.length ? Math.round(count / students.length * 100) : 0, teacher: allMarks[0]?.enteredBy?.username || '', updatedAt: allMarks[0]?.updatedAt || null });
+}));
+
+app.post('/admin/api/marks/save', requireAdmin, marksApi(async (req, res) => {
+  const { academicYear, examType, class: className, section, subject, credit, marks, editExisting } = req.body || {};
+  const selection = [academicYear, examType, className, section, subject].map((value) => String(value || '').trim());
+  if (selection.some((value) => !value) || !Array.isArray(marks) || marks.length < 1 || marks.length > 1000) return res.status(400).json({ error: 'Provide a valid marks selection and student list.' });
+  if (credit !== undefined && (!Number.isFinite(Number(credit)) || Number(credit) < 0 || Number(credit) > 10)) return res.status(400).json({ error: 'Credit hours must be a number between 0 and 10.' });
+  const [classExists, sectionSubjectRecord] = await Promise.all([
+    Student.exists({ class: { $in: getClassAliases(selection[2]) }, section: selection[3].toUpperCase() }),
+    Result.findOne({ class: { $in: getClassAliases(selection[2]) }, section: selection[3].toUpperCase(), 'subjects.name': selection[4] }).select('subjects').lean(),
+  ]);
+  const configuredSubject = getClassSectionSubjects(selection[2], selection[3]).find((subject) => normalizeSubjectName(subject.name) === normalizeSubjectName(selection[4]));
+  const sectionSubjectExists = Boolean(configuredSubject || sectionSubjectRecord);
+  if (!classExists || !sectionSubjectExists) return res.status(400).json({ error: 'The selected class, section, subject, or roster is not configured.' });
+  const students = await Student.find({ class: { $in: getClassAliases(selection[2]) }, section: selection[3].toUpperCase(), _id: { $in: marks.map((item) => item.studentId).filter((id) => mongoose.isValidObjectId(id)) } }).lean();
+  if (students.length !== marks.length) return res.status(400).json({ error: 'The submitted student list does not match this class and section.' });
+  const existingRecords = await MarkEntry.find({ student: { $in: students.map((student) => student._id) }, academicYear: selection[0], examType: selection[1], subjectName: selection[4] }).select('student').lean();
+  const existingEntryIds = new Set(existingRecords.map((record) => String(record.student)));
+  const existingCount = existingEntryIds.size;
+  if (existingCount && editExisting !== true) return res.status(409).json({ error: 'Marks already exist for this subject. Confirm edit before saving.', duplicate: true });
+  const source = sectionSubjectRecord;
+  const subjectDefinition = (source?.subjects || []).find((item) => normalizeSubjectName(item.name) === normalizeSubjectName(selection[4])) || configuredSubject || {};
+  const subjectCredit = credit === undefined ? Number(subjectDefinition.credit ?? 4) : Number(credit);
+  const markConfig = getSubjectMarkConfig(subjectDefinition.mode || '75-25');
+  const studentById = new Map(students.map((student) => [String(student._id), student]));
+  const operations = [];
+  for (const entry of marks) {
+    const student = studentById.get(String(entry.studentId));
+    const theory = Number(entry.theory); const practical = Number(entry.practical);
+    if (!Number.isFinite(theory) || !Number.isFinite(practical) || theory < 0 || theory > markConfig.theoryMax || practical < 0 || practical > markConfig.practicalMax) return res.status(400).json({ error: `Marks must be within 0–${markConfig.theoryMax} for theory and 0–${markConfig.practicalMax} for practical.` });
+    const subjectMode = subjectDefinition.mode || inferSubjectMode(selection[4]);
+    const calculated = calculateResult([{ name: selection[4], mode: subjectMode, th: theory, pr: practical, credit: subjectCredit }]).subjects[0];
+    const key = { student: student._id, academicYear: selection[0], examType: selection[1], subjectName: selection[4] };
+    const priorEntry = existingEntryIds.has(String(student._id));
+    operations.push({ updateOne: { filter: key, update: { $set: { symbolNumber: student.symbolNumber, class: selection[2], section: selection[3].toUpperCase(), credit: subjectCredit, theory, practical, total: theory + practical, grade: calculated.grade, gradePoint: calculated.gradePoint, status: priorEntry ? 'edited' : 'saved', ...(priorEntry ? { editedBy: req.session.adminId, editedAt: new Date() } : { enteredBy: req.session.adminId }) }, $setOnInsert: { ...key } }, upsert: true } });
+  }
+  try {
+    await MarkEntry.bulkWrite(operations, { ordered: true });
+  } catch (error) {
+    if (error?.code === 11000) return res.status(409).json({ error: 'Another admin saved these marks at the same time. Reload to see the latest data.', duplicate: true });
+    throw error;
+  }
+  clearResultCache();
+
+  // Keep the public result collection in sync with marks entered through the
+  // newer marks workflow. The Result collection is what /result searches.
+  for (const student of students) {
+    const savedMarks = await MarkEntry.find({
+      student: student._id,
+      academicYear: selection[0],
+      examType: selection[1],
+    }).sort({ subjectName: 1 }).lean();
+    if (!savedMarks.length) continue;
+
+    const subjects = savedMarks.map((mark) => {
+      const configured = getClassSectionSubjects(selection[2], selection[3])
+        .find((item) => normalizeSubjectName(item.name) === normalizeSubjectName(mark.subjectName));
+      return {
+        name: mark.subjectName,
+        mode: configured?.mode || inferSubjectMode(mark.subjectName),
+        credit: mark.credit ?? configured?.credit ?? 4,
+        th: mark.theory,
+        pr: mark.practical,
+      };
+    });
+    const calculated = calculateResult(subjects);
+    await Result.updateOne(
+      { symbolNumber: student.symbolNumber },
+      { $set: {
+        symbolNumber: student.symbolNumber,
+        studentName: student.studentName || student.symbolNumber,
+        class: selection[2],
+        section: selection[3].toUpperCase(),
+        examType: `${selection[1]} (${selection[0]})`,
+        subjects: calculated.subjects,
+        totalObtained: calculated.totalObtained,
+        totalMax: calculated.totalMax,
+        percentage: calculated.percentage,
+        overallGrade: calculated.overallGrade,
+        overallGPA: calculated.overallGPA,
+      } },
+      { upsert: true }
+    );
+  }
+  res.json({ saved: marks.length, edited: Boolean(existingCount) });
+}));
+
+app.post('/admin/api/students/preview', requireAdmin, marksApi(async (req, res) => {
+  if (req.studentWorkbookUploadError) return res.status(400).json({ error: req.studentWorkbookUploadError.message });
+  if (!req.file) return res.status(400).json({ error: 'Choose a workbook to preview.' });
+  let candidates;
+  try {
+    candidates = rowsToStudents(parseWorkbook(req.file.buffer, req.file.originalname));
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'The workbook could not be read.' });
+  }
+  if (candidates.length > 1000) return res.status(400).json({ error: 'A workbook can contain at most 1,000 student rows per import.' });
+  candidates.forEach((student) => { student.class = normalizeClassName(student.class); });
+  const existingQuery = candidates.length ? { $or: [
+    { symbolNumber: { $in: candidates.map((student) => student.symbolNumber).filter(Boolean) } },
+    ...candidates.filter((student) => student.class && student.section && student.rollNumber).map((student) => ({ class: { $in: getClassAliases(student.class) }, section: student.section, rollNumber: student.rollNumber })),
+    ...candidates.filter((student) => student.class && student.section && !student.rollNumber).map((student) => ({ class: { $in: getClassAliases(student.class) }, section: student.section })),
+  ] } : null;
+  const existingStudents = existingQuery ? await Student.find(existingQuery).select('symbolNumber class section rollNumber').lean() : [];
+  const existingSymbols = new Set(existingStudents.map((student) => student.symbolNumber));
+  const existingRolls = new Set(existingStudents.map((student) => `${normalizeClassName(student.class).toLowerCase()}|${student.section}|${student.rollNumber}`));
+  const reservedRolls = new Set(existingRolls);
+  candidates.forEach((student) => {
+    if (student.rollNumber && student.class && student.section) reservedRolls.add(`${student.class.toLowerCase()}|${student.section}|${student.rollNumber}`);
+  });
+  candidates.forEach((student) => {
+    if (student.rollNumber || !student.class || !student.section) return;
+    const group = `${student.class.toLowerCase()}|${student.section}|`;
+    let nextRoll = 1;
+    while (reservedRolls.has(`${group}${nextRoll}`)) nextRoll += 1;
+    student.rollNumber = String(nextRoll);
+    reservedRolls.add(`${group}${student.rollNumber}`);
+  });
+  const symbols = new Set(); const rolls = new Set();
+  const report = candidates.map((student) => {
+    const errors = [];
+    if (!/^\d{4,20}$/.test(student.symbolNumber)) errors.push('Symbol number must contain 4–20 digits.');
+    if (!student.studentName) errors.push('Student name is required.');
+    if (student.studentName.length > 140) errors.push('Student name must be 140 characters or fewer.');
+    if (!/^\d{1,6}$/.test(student.rollNumber)) errors.push('Roll number must contain 1–6 digits.');
+    if (!/^\s*(class\s*)?(9|10|11|12)\s*$/i.test(student.class)) errors.push('Class must be Class 9, 10, 11, or 12.');
+    if (!student.section) errors.push('Section is required.');
+    const rollKey = `${student.class.toLowerCase()}|${student.section}|${student.rollNumber}`;
+    if (symbols.has(student.symbolNumber)) errors.push('Duplicate symbol number in this file.');
+    if (rolls.has(rollKey)) errors.push('Duplicate roll number in this class and section.');
+    symbols.add(student.symbolNumber); rolls.add(rollKey);
+    if (existingSymbols.has(student.symbolNumber)) errors.push('Symbol number already exists.');
+    if (existingRolls.has(rollKey)) errors.push('Roll number already exists in this class and section.');
+    return { ...student, errors, valid: errors.length === 0 };
+  });
+  const previewId = crypto.randomBytes(18).toString('hex');
+  req.session.studentImportPreview = { id: previewId, rows: report.filter((item) => item.valid), expires: Date.now() + 10 * 60 * 1000 };
+  res.json({ previewId, records: report, validCount: report.filter((item) => item.valid).length, invalidCount: report.filter((item) => !item.valid).length });
+}));
+
+app.post('/admin/api/students/import', requireAdmin, marksApi(async (req, res) => {
+  const preview = req.session.studentImportPreview;
+  if (!preview || preview.id !== String(req.body.previewId || '') || preview.expires < Date.now()) return res.status(400).json({ error: 'Preview expired. Upload and preview the workbook again.' });
+  if (!preview.rows.length) return res.status(400).json({ error: 'There are no valid records to import.' });
+  const docs = preview.rows.map((row) => ({ symbolNumber: row.symbolNumber, studentName: row.studentName, rollNumber: row.rollNumber, class: row.class, section: row.section, createdBy: req.session.adminId }));
+  try {
+    await Student.insertMany(docs, { ordered: false });
+  } catch (error) {
+    const inserted = error.insertedDocs?.length || 0;
+    delete req.session.studentImportPreview;
+    return res.status(409).json({ imported: inserted, error: 'Some records conflicted with students added after preview. Review the roster and upload the remaining records again.' });
+  }
+  delete req.session.studentImportPreview;
+  res.json({ imported: docs.length });
+}));
+
+app.get('/admin/students/template.xlsx', requireAdmin, (req, res) => {
+  const template = createStudentWorkbookTemplate();
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="student-import-template.xlsx"');
+  res.send(template);
+});
+
+app.get('/admin/add-result', requireAdmin, (req, res) => res.redirect('/admin/marks'));
 
 app.get('/admin/view-results', requireAdmin, async (req, res) => {
   const results = await Result.find().sort({ createdAt: -1 }).lean();
@@ -5809,6 +6791,53 @@ app.get('/admin/view-results', requireAdmin, async (req, res) => {
     results,
     message: String(req.query.message || ''),
   });
+});
+
+app.get('/admin/marksheets', requireAdmin, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  const results = await Result.find().sort({ class: 1, section: 1, studentName: 1, symbolNumber: 1 }).lean();
+  res.render('admin/marksheets', {
+    title: 'Marksheets',
+    results,
+    issueDate: new Date().toLocaleDateString('en-GB'),
+  });
+});
+
+app.get('/admin/admissions', requireAdmin, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.render('admin/admissions', {
+    title: 'Admission Requests',
+    admissionRequests: await listAdmissionRequests(),
+    message: String(req.query.message || ''),
+  });
+});
+
+app.get('/admin/admissions/:id/:fileKey', requireAdmin, async (req, res) => {
+  const { id, fileKey } = req.params;
+  if (!/^[a-zA-Z0-9-]{1,100}$/.test(id)) return res.sendStatus(404);
+  if (!['latestGradeSheet', 'studentPhoto'].includes(fileKey)) return res.sendStatus(404);
+  const request = await AdmissionRequest.findOne({ requestId: id }).lean();
+  const file = request?.files?.[fileKey];
+  if (!file?.gridFsId || !mongoose.isValidObjectId(file.gridFsId)) return res.sendStatus(404);
+  res.setHeader('Content-Type', file.contentType || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${path.basename(file.fileName || 'admission-file').replace(/["\\\r\n]/g, '')}"`);
+  const download = getAdmissionFilesBucket().openDownloadStream(new mongoose.Types.ObjectId(file.gridFsId));
+  download.on('error', () => { if (!res.headersSent) res.sendStatus(404); else res.destroy(); });
+  return download.pipe(res);
+});
+
+app.post('/admin/admissions/:id/delete', requireAdmin, async (req, res) => {
+  const id = String(req.params.id || '');
+  if (!/^[a-zA-Z0-9-]{1,100}$/.test(id)) return res.redirect('/admin/admissions');
+  const request = await AdmissionRequest.findOne({ requestId: id });
+  if (request) {
+    await removeAdmissionFiles(request.files || {});
+    await AdmissionRequest.deleteOne({ requestId: id });
+    fs.rmSync(path.join(ADMISSION_REQUESTS_DIR, id), { recursive: true, force: true });
+  }
+  return res.redirect(`/admin/admissions?message=${encodeURIComponent(request ? 'Application and uploaded files deleted.' : 'Application not found.')}`);
 });
 
 app.get('/admin/export-results', requireAdmin, requireFreshAdminAuth, async (req, res) => {
@@ -5846,10 +6875,9 @@ app.get('/admin/export-results', requireAdmin, requireFreshAdminAuth, async (req
 
   const getOverallGpaDisplay = (item) => {
     if (getResultStatus(item) === 'Fail') return 'NG';
-
     const overallGpaValue = Number(item?.overallGPA);
     return Number.isFinite(overallGpaValue)
-      ? overallGpaValue.toFixed(3)
+      ? overallGpaValue.toFixed(2)
       : (String(item?.overallGPA || '').trim() || '-');
   };
 
@@ -6192,6 +7220,7 @@ async function connectMongoWithFallback() {
 
 connectMongoWithFallback()
   .then(async () => {
+    await Promise.all([Student.init(), MarkEntry.init()]);
     await ensureAdminExists();
     warmAdmissionMailer();
     const server = app.listen(PORT, HOST);
@@ -6206,8 +7235,10 @@ connectMongoWithFallback()
     server.once('listening', () => {
       console.log(`Server running at http://localhost:${PORT}`);
     });
-    server.keepAliveTimeout = 65000;
-    server.headersTimeout = 66000;
+    server.keepAliveTimeout = 5000;
+    server.headersTimeout = 15000;
+    server.requestTimeout = 180000;
+    server.maxRequestsPerSocket = 1000;
   })
   .catch((error) => {
     console.error('MongoDB connection failed:', error.message);

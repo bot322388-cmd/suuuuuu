@@ -1,0 +1,124 @@
+<%# EJS template for class and section marksheet search and print page. %>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title><%= title %></title>
+  <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20261202b" />
+  <link rel="stylesheet" href="/css/style.css?v=responsive20261209a" />
+</head>
+<body class="admin-single-tab-ready admin-marksheet-page">
+  <%
+    const failGrades = new Set(['F', 'NG']);
+    function gradeBand(score) {
+      if (score >= 90) return { grade: 'A+', gp: 4.0 };
+      if (score >= 80) return { grade: 'A', gp: 3.6 };
+      if (score >= 70) return { grade: 'B+', gp: 3.2 };
+      if (score >= 60) return { grade: 'B', gp: 2.8 };
+      if (score >= 50) return { grade: 'C+', gp: 2.4 };
+      if (score >= 40) return { grade: 'C', gp: 2.0 };
+      if (score >= 35) return { grade: 'D', gp: 1.6 };
+      return { grade: 'NG', gp: 0 };
+    }
+    function componentBand(subject, component) {
+      const isTheory = component === 'th';
+      const gradeKey = isTheory ? 'theoryGrade' : 'practicalGrade';
+      const gpKey = isTheory ? 'theoryGradePoint' : 'practicalGradePoint';
+      if (subject?.[gradeKey]) return { grade: subject[gradeKey], gp: Number(subject[gpKey]) || 0 };
+      const mark = Number(subject?.[component]);
+      const full = Number(subject?.[isTheory ? 'theoryMax' : 'practicalMax']);
+      if (!Number.isFinite(mark) || !Number.isFinite(full) || full <= 0) return { grade: '-', gp: 0 };
+      const percent = mark / full * 100;
+      if (percent < (isTheory ? 35 : 40)) return { grade: 'NG', gp: 0 };
+      return gradeBand(percent);
+    }
+    function finalGrade(subject) {
+      const grade = String(subject?.finalGrade || subject?.grade || '').trim();
+      return failGrades.has(grade.toUpperCase()) ? 'NG' : (grade || '-');
+    }
+    function finalGp(subject) {
+      if (finalGrade(subject) === 'NG') return 'NG';
+      const gp = Number(subject?.gradePoint ?? subject?.gpa);
+      return Number.isFinite(gp) ? gp.toFixed(1) : '-';
+    }
+    function classValue(value) {
+      const match = String(value || '').match(/(?:class\s*)?(9|10|11|12)/i);
+      return match ? match[1] : '';
+    }
+    function resultFailed(result) {
+      return String(result?.overallGrade || '').trim().toUpperCase() === 'NG'
+        || String(result?.overallGrade || '').trim().toUpperCase() === 'F'
+        || (result?.subjects || []).some((subject) => failGrades.has(finalGrade(subject).toUpperCase()));
+    }
+  %>
+  <main class="admin-layout fade-in">
+    <%- include('../partials/admin-sidebar', { activePage: 'marksheets' }) %>
+    <section class="admin-content admin-marksheets-content">
+      <header class="admin-page-head glass-card admin-marksheets-head">
+        <div><p class="admin-head-kicker">Student records</p><h1>Marksheet</h1><p class="admin-page-subtitle">Find a saved result by student name or symbol number, then print one marksheet or a whole class section.</p></div>
+        <div class="admin-page-metrics"><div class="metric-chip"><span>Saved results</span><strong><%= results.length %></strong></div></div>
+      </header>
+
+      <section class="glass-card admin-marksheets-tools" aria-label="Marksheet filters">
+        <label>Class<select data-sheet-class><option value="">All classes</option><% [9, 10, 11, 12].forEach((grade) => { %><option value="<%= grade %>">Class <%= grade %></option><% }); %></select></label>
+        <label>Section<select data-sheet-section><option value="">All sections</option><% ['A', 'B', 'C'].forEach((section) => { %><option value="<%= section %>">Section <%= section %></option><% }); %></select></label>
+        <label class="admin-marksheets-search">Search name or result number<input type="search" data-sheet-search placeholder="Student name or symbol number" autocomplete="off" /></label>
+        <button class="btn-primary" type="button" data-print-section disabled>Print all in selected section</button>
+        <p class="admin-marksheets-hint" data-sheet-count aria-live="polite">Showing <%= results.length %> result(s). Choose a class and section to print all results for that section.</p>
+      </section>
+
+      <section class="glass-card admin-marksheets-list">
+        <div class="admin-marksheets-list-head"><h2>Saved results</h2><a class="btn-ghost" href="/admin/marks">Enter marks</a></div>
+        <div class="table-wrap"><table class="admin-marksheets-table">
+          <thead><tr><th>Student</th><th>Symbol number</th><th>Class</th><th>Section</th><th>Exam</th><th>GPA</th><th>Action</th></tr></thead>
+          <tbody data-sheet-rows>
+            <% results.forEach((result, index) => { const failed = resultFailed(result); const gp = Number(result.overallGPA); const klass = classValue(result.class); %>
+            <tr data-sheet-row data-sheet-index="<%= index %>" data-class="<%= klass %>" data-section="<%= String(result.section || '').toUpperCase() %>" data-search="<%= `${result.studentName || ''} ${result.symbolNumber || ''}`.toLowerCase() %>">
+              <td><strong><%= result.studentName || '-' %></strong></td><td><%= result.symbolNumber %></td><td>Class <%= klass || result.class || '-' %></td><td><%= result.section || '-' %></td><td><%= result.examType || '-' %></td><td><%= failed ? 'NG' : (Number.isFinite(gp) ? gp.toFixed(2) : '-') %></td>
+              <td><button type="button" class="btn-ghost" data-print-one="<%= index %>">Print marksheet</button></td>
+            </tr>
+            <% }); %>
+            <% if (!results.length) { %><tr><td colspan="7" class="admin-marksheets-empty">No saved results are available yet.</td></tr><% } %>
+          </tbody>
+        </table></div>
+      </section>
+
+      <div class="admin-marksheets-print-area" aria-hidden="true">
+        <% results.forEach((result, index) => {
+          const failed = resultFailed(result);
+          const gp = Number(result.overallGPA);
+          const gpaDisplay = failed ? 'NG' : (Number.isFinite(gp) ? gp.toFixed(2) : '-');
+          const klass = classValue(result.class);
+        %>
+        <article class="admin-print-sheet" data-print-sheet="<%= index %>" data-class="<%= klass %>" data-section="<%= String(result.section || '').toUpperCase() %>">
+          <header class="admin-print-header">
+            <img src="/photos/logo-round.png" alt="School emblem" />
+            <div><p class="admin-print-school-name">SHREE KANKAI MADHYAMIK BIDHYALAYA</p><p class="admin-print-meta">ESTD. 2017 &nbsp; · &nbsp; EMIS CODE: 030070014</p><h2>GRADE SHEET</h2><strong><%= result.examType || 'Examination' %> Examination of Class <%= klass || result.class || '-' %></strong></div>
+          </header>
+          <div class="admin-print-student-details">
+            <div><span>Student Name</span><strong><%= result.studentName || '-' %></strong></div><div><span>Date of Birth</span><strong><%= result.dateOfBirth || '-' %></strong></div>
+            <div><span>Symbol No.</span><strong><%= result.symbolNumber || '-' %></strong></div>
+            <div><span>School</span><strong>Shree Kankai Madhyamik Bidhyalaya</strong></div><div><span>Grade / Section</span><strong>Class <%= klass || result.class || '-' %> / <%= result.section || '-' %></strong></div>
+            <div><span>Exam / Issue Date</span><strong><%= result.examType || 'Examination' %> · <%= issueDate %></strong></div>
+          </div>
+          <table class="admin-print-table">
+            <colgroup><col style="width:5%"/><col style="width:28%"/><col style="width:9%"/><col style="width:7%"/><col style="width:8%"/><col style="width:7%"/><col style="width:8%"/><col style="width:9%"/><col style="width:8%"/><col style="width:11%"/></colgroup>
+            <thead><tr><th rowspan="2">S.N.</th><th rowspan="2">Subjects</th><th rowspan="2">Credit<br/>Hour</th><th colspan="2">Internal (IN)</th><th colspan="2">External (TH)</th><th rowspan="2">Final<br/>Grade</th><th rowspan="2">Grade<br/>Point</th><th rowspan="2">Remarks</th></tr><tr><th>GP</th><th>Grade</th><th>GP</th><th>Grade</th></tr></thead>
+            <tbody><% (result.subjects || []).forEach((subject, subjectIndex) => { const internal = componentBand(subject, 'pr'); const external = componentBand(subject, 'th'); const grade = finalGrade(subject); %>
+              <tr><td><%= subjectIndex + 1 %></td><td class="admin-print-subject"><%= subject.name || '-' %></td><td><%= subject.credit ?? '-' %></td><td><%= internal.gp.toFixed(1) %></td><td><%= internal.grade %></td><td><%= external.gp.toFixed(1) %></td><td><%= external.grade %></td><td><strong><%= grade %></strong></td><td><%= finalGp(subject) %></td><td><%= grade === 'NG' ? 'NG' : 'PASS' %></td></tr>
+            <% }); %></tbody>
+            <tfoot><tr><th colspan="9">GRADE POINT AVERAGE (GPA)</th><th><%= gpaDisplay %></th></tr></tfoot>
+          </table>
+          <footer class="admin-print-footer"><div class="admin-print-notes"><p>1. One Credit Hour Equals 32 Clock Hours</p><p>2. TH: Theory &nbsp;&nbsp; PR: Practical</p><p>3. NG: Non-Graded</p></div><div class="admin-print-signatures"><div><span>CHECKED BY</span><i></i><strong>Class Teacher</strong></div><div><span>EDUCATION OFFICER</span><i></i><strong>Education Officer</strong></div></div></footer>
+        </article>
+        <% }); %>
+      </div>
+    </section>
+  </main>
+  <script src="/js/admin-marksheets.js?v=20261207a"></script>
+  <script src="/js/script.js?v=admin-popup20261202c"></script>
+</body>
+</html>

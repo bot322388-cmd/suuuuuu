@@ -1,3 +1,4 @@
+# Staged PowerShell utility: check admin login.
 param(
   [Parameter(Mandatory = $true)]
   [string]$Username,

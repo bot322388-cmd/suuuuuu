@@ -1,11 +1,14 @@
+<%# EJS template for admin sign-in page. %>
 <!DOCTYPE html>
 <html lang="en">
   <head>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title><%= title %></title>
   <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20260227a" />
-    <link rel="stylesheet" href="/css/style.css?v=20260324adminsingletab1" />
+    <link rel="stylesheet" href="/css/style.css?v=responsive20261209a" />
   </head>
   <body class="admin-login-page">
     <%- include('../partials/portal-nav', { resultPortalEnabled }) %>
@@ -51,12 +54,17 @@
         <h2>Admin Login</h2>
         <p>Only approved school staff can access admin controls.</p>
 
-        <% if (reauthRequired && !error) { %>
-        <div class="alert alert-success">Sensitive admin action detected. Please sign in again to continue.</div>
+        <% if ((reauthRequired || successMessage) && !error) { %>
+        <div class="alert alert-success"><%= successMessage || 'Sensitive admin action detected. Please sign in again to continue.' %></div>
         <% } %>
 
         <% if (error) { %>
         <div class="alert alert-error shake-error"><%= error %></div>
+        <% } %>
+        <% if (lockoutSeconds > 0) { %>
+        <p class="login-lockout-countdown" data-lockout-countdown="<%= lockoutSeconds %>" role="status" aria-live="polite">
+          Try again in <strong>02:00</strong>
+        </p>
         <% } %>
 
         <form action="/admin/login" method="POST" data-loading="true">
@@ -83,6 +91,7 @@
           <button type="submit" class="btn-primary glow-on-hover">Login</button>
         </form>
 
+        <a class="admin-forgot-password" href="/admin/forgot-password">Forgot password?</a>
         <a class="btn-ghost" href="/">Back to Home</a>
       </section>
     </main>
@@ -95,7 +104,7 @@
         </div>
         <div>
           <h3>Address</h3>
-          <p>Mai Nagarpalika-4, Danabari, Sitali, Ilam</p>
+          <p>Mai Nagarpalika-2, Danabari, Sitali, Ilam</p>
         </div>
         <div>
           <h3>Contact</h3>
@@ -123,7 +132,8 @@
     </div>
   </footer>
 
-    <script src="/js/script.js?v=20260402galleryadmin2"></script>
+    <script src="/js/script.js?v=admin-popup20261202c"></script>
+    <script src="/js/login-lockout-countdown.js?v=20261130a"></script>
   </body>
 </html>
 

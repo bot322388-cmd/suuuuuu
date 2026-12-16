@@ -1,3 +1,4 @@
+// Mongoose model for metadata associated with uploaded gallery media.
 const mongoose = require('mongoose');
 
 const GalleryMediaSchema = new mongoose.Schema(

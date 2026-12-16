@@ -1,3 +1,4 @@
+<!-- Public school homepage. -->
 <!DOCTYPE html>
 <html lang="en">
 
@@ -5,19 +6,23 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kankai Secondary School</title>
+  <meta name="description" content="Discover Shree Kankai Secondary School in Danabari, Ilam: admissions, Computer Engineering, school facilities, notices, and results." />
+  <meta property="og:title" content="Kankai Secondary School" />
+  <meta property="og:description" content="Quality education, practical learning, and Computer Engineering classes in Danabari, Ilam." />
+  <meta property="og:type" content="website" />
   <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20260227a" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" href="styles.css?v=20261003newspremiumrow1" as="style" />
+  <link rel="preload" href="styles.css?v=20261215home-gap-fix" as="style" />
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261003newspremiumrow1" />
+  <link rel="stylesheet" href="styles.css?v=20261215home-gap-fix" />
 </head>
 
 <body class="home-page home-hero">
   <div class="topbar">
     <div class="container topbar-inner">
-      <div class="topbar-left">Email : kankaima75@gmail.com | Ph: 027-412005</div>
+      <div class="topbar-left"><a data-school-info="email" data-school-prefix="Email: " href="mailto:kankaima75@gmail.com">Email: kankaima75@gmail.com</a> | <a data-school-info="schoolPhone" data-school-prefix="Ph: " href="tel:027412005">Ph: 027-412005</a></div>
       <div class="topbar-social">
         <a href="https://www.facebook.com/kankaimavi" target="_blank" rel="noopener noreferrer">Facebook</a>
 
@@ -86,7 +91,7 @@
       <div class="container hero-grid">
         <div class="hero-copy">
           <p id="hero-eyebrow" class="eyebrow">Welcome To Kankai Secondary School</p>
-          <p class="hero-mobile-welcome">Welcome to Kankai Secondary School</p>
+          <p class="hero-mobile-welcome is-loading">Welcome to Kankai Secondary School</p>
           <h1 id="hero-title">Education Opens up the Mind</h1>
           <p id="hero-description">Quality education for strong character, practical skills, and future-ready students.
           </p>
@@ -103,7 +108,7 @@
         <article class="showcase-copy">
           <h2>Welcome to Shree Kankai Secondary School</h2>
           <p class="showcase-highlight">Shree Kankai Secondary School was established in 2017 B.S. and is located in the
-            heart of Mai Nagarpalika-4, Danabari, Sitali, Ilam.</p>
+            heart of <span data-school-info="address">Mai Nagarpalika-2, Danabari, Sitali, Ilam</span>.</p>
           <p>We have a young, energetic, dedicated and dynamic team of teachers to provide quality education based on
             practical and technology-focused learning.</p>
           <p>We are running Computer Engineering classes from Class 9 to 12 with the aim of producing job-oriented and
@@ -135,22 +140,28 @@
         </div>
         <div class="why-grid why-grid-modern">
           <article class="why-item">
-            <h3>Best Infrastructure</h3>
+            <h3>Learning Facilities</h3>
+            <p>Purpose-built spaces support learning, student activities, and everyday school life.</p>
           </article>
           <article class="why-item">
             <h3>English & Nepali Medium</h3>
+            <p>Students learn through English and Nepali medium instruction.</p>
           </article>
           <article class="why-item">
             <h3>Computer Engineering</h3>
+            <p>Computer Engineering is offered from Grades 9 to 12 with practical, technology-focused learning.</p>
           </article>
           <article class="why-item">
             <h3>Library</h3>
+            <p>A place for students to read, research, and build independent study habits.</p>
           </article>
           <article class="why-item">
             <h3>Skilled Teachers</h3>
+            <p>Dedicated teachers guide students in their academic and personal development.</p>
           </article>
           <article class="why-item">
             <h3>Science & Electronics Lab</h3>
+            <p>Hands-on lab activities help students connect classroom lessons with practice.</p>
           </article>
         </div>
       </div>
@@ -159,14 +170,14 @@
     <section class="section container principal-modern" id="principal-message-home" data-principal-profile
       data-principal-home-message>
       <figure class="principal-modern-photo">
-        <img src="/photos/logo-round.png" alt="Principal" loading="lazy" decoding="async" data-principal-image />
-        <figcaption data-principal-name>Principal</figcaption>
+        <img src="/photos/Teacher/priciple.jpg" alt="Hari Paudyal, Principal of Kankai Secondary School" loading="lazy" decoding="async" data-principal-image />
+        <figcaption data-principal-name>Hari Paudyal</figcaption>
       </figure>
       <article class="principal-modern-copy">
         <h2 data-principal-home-title>Message From the Principal</h2>
         <p data-principal-home-greeting>Dear Students / Parents and Guardians,</p>
         <div data-principal-home-body>
-          <p>It is my great pleasure to introduce Shree Kankai Secondary School Mai Nagarpalika-4, Danabari, Sitali, Ilam
+          <p>It is my great pleasure to introduce Shree Kankai Secondary School Mai Nagarpalika-2, Danabari, Sitali, Ilam
             as a well-recognized community school of Ilam. It was founded in 2017 B.S and has managed to stand out among
             a group of high-quality education providers in the country.</p>
           <p>This school, which is always motivated by a noble vision, aspires to make a significant contribution to
@@ -181,10 +192,11 @@
       <div class="contact-map-grid">
         <article class="contact-card">
           <h3>School Information</h3>
-          <p><strong>Address</strong>Mai Nagarpalika-4, Danabari, Sitali, Ilam</p>
-          <p><strong>Principal Phone</strong><a href="tel:9843713487">9843713487</a></p>
-          <p><strong>School Phone</strong>027-412005</p>
-          <p><strong>Email</strong>kankaima75@gmail.com</p>
+          <p><strong>Address</strong><a data-school-info="address" data-school-suffix=" - Get directions" href="https://www.google.com/maps/dir/?api=1&amp;destination=26.7625485%2C87.8861298" target="_blank" rel="noopener noreferrer">Mai Nagarpalika-2, Danabari, Sitali, Ilam - Get directions</a></p>
+          <p><strong>Principal Phone</strong><a data-school-info="principalPhone" href="tel:9843713487">9843713487</a></p>
+          <p><strong>School Phone</strong><a data-school-info="schoolPhone" href="tel:027412005">027-412005</a></p>
+          <p><strong>Email</strong><a data-school-info="email" href="mailto:kankaima75@gmail.com">kankaima75@gmail.com</a></p>
+          <p><strong>Office Hours</strong><span data-school-info="officeHours">Sunday to Friday, 10:00 AM-4:00 PM</span></p>
           <div class="contact-social">
             <a href="https://www.facebook.com/kankaimavi" target="_blank" rel="noopener noreferrer">Facebook</a>
 
@@ -199,9 +211,8 @@
           <h3>Facebook Updates</h3>
           <p>Live preview from our official page.</p>
           <iframe title="Kankai School Facebook Timeline"
-            src="https://www.facebook.com/plugins/page.php?href=https%3A%2F%2Fwww.facebook.com%2Fkankaimavi&tabs=timeline&width=500&height=500&small_header=false&adapt_container_width=true&hide_cover=false&show_facepile=true"
-            loading="lazy" allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share">
-          </iframe>
+            src="https://www.facebook.com/plugins/page.php?href=https%3A%2F%2Fwww.facebook.com%2Fkankaimavi&tabs=timeline&width=400&height=420&small_header=false&adapt_container_width=true&hide_cover=false&show_facepile=true"
+            loading="lazy" allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"></iframe>
         </article>
       </div>
     </section>
@@ -282,13 +293,13 @@
       </div>
       <div>
         <h3>Address</h3>
-        <p>Mai Nagarpalika-4, Danabari, Sitali, Ilam</p>
+        <p data-school-info="address">Mai Nagarpalika-2, Danabari, Sitali, Ilam</p>
       </div>
       <div>
         <h3>Contact</h3>
-        <p>027-412005</p>
-        <p>Principal: 9843713487</p>
-        <p>kankaima75@gmail.com</p>
+        <p data-school-info="schoolPhone">027-412005</p>
+        <p>Principal: <span data-school-info="principalPhone">9843713487</span></p>
+        <p data-school-info="email">kankaima75@gmail.com</p>
       </div>
     </div>
     <div class="container footer-inner">
@@ -314,7 +325,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js" defer></script>
-  <script src="script.js?v=20261003homegalleryfeatured2" defer></script>
+  <script src="script.js?v=20261109welcomeflashfix1" defer></script>
 </body>
 
 </html>

@@ -1,3 +1,4 @@
+// Staged Express server entry point with portal configuration, middleware, and routes.
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -258,6 +259,8 @@ const GALLERY_MEDIA_SETTINGS_PREFERRED_PATH =
   GALLERY_MEDIA_SETTINGS_SOURCE_PATHS[0] || path.join(MUTABLE_DATA_DIR, 'gallery-media-settings.json');
 const TEACHER_PHOTO_DIR = path.join(MUTABLE_PHOTO_DIR, 'Teacher');
 const MAX_TEACHER_PHOTO_UPLOAD_BYTES = 8 * 1024 * 1024;
+const MAX_NOTICE_IMAGE_UPLOAD_BYTES = 8 * 1024 * 1024;
+const NOTICE_IMAGE_DIR = path.join(MUTABLE_PHOTO_DIR, 'Notices');
 const GALLERY_PHOTO_DIR = MUTABLE_PHOTO_DIR;
 const LOCAL_GALLERY_PHOTO_DIR = path.join(DEFAULT_LOCAL_STORAGE_DIR, 'photos');
 const GALLERY_MUTATION_TARGET_DIRS = uniqueResolvedPaths([GALLERY_PHOTO_DIR, LOCAL_GALLERY_PHOTO_DIR]);
@@ -431,6 +434,26 @@ const galleryUpload = multer({
     }
 
     callback(new Error('Use JPG, PNG, WEBP, GIF, MP4, or WEBM files only.'));
+  },
+});
+
+const noticeImageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    files: 1,
+    fileSize: MAX_NOTICE_IMAGE_UPLOAD_BYTES,
+  },
+  fileFilter(req, file, callback) {
+    const contentType = String(file.mimetype || '').split(';')[0].trim().toLowerCase();
+    const extension = path.extname(String(file.originalname || '')).trim().toLowerCase();
+    if (
+      GALLERY_IMAGE_ALLOWED_MIME_TYPES.has(contentType) ||
+      TEACHER_PHOTO_ALLOWED_EXTENSIONS.has(extension)
+    ) {
+      callback(null, true);
+      return;
+    }
+    callback(new Error('Use JPG, PNG, WEBP, or GIF for the notice image.'));
   },
 });
 
@@ -1162,19 +1185,59 @@ function normalizeTeacherDepartmentValue(value) {
   return TEACHER_DEPARTMENTS.find((department) => department.toLowerCase() === normalized) || '';
 }
 
-function applyTeacherSectionPlacement(teachers, teacher, requestedPosition) {
-  const teacherSection = inferTeacherSection(teacher);
-  const teacherDepartment = inferTeacherDepartment(teacher);
+function teacherBelongsToSection(teacher, section) {
+  if (inferTeacherSection(teacher) === section) {
+    return true;
+  }
+
+  if (section === 'faculty' &&
+    inferTeacherSection(teacher) === 'administrative' &&
+    inferTeacherAcademicDepartment(teacher)
+  ) {
+    return true;
+  }
+
+  return Array.isArray(teacher?.additionalSections) &&
+    teacher.additionalSections.some((value) => normalizeTeacherSectionValue(value) === section);
+}
+
+function getTeacherSectionOrder(teacher, section) {
+  return Number(
+    section === 'administrative'
+      ? inferTeacherSection(teacher) === 'administrative'
+        ? teacher?.departmentOrder
+        : teacher?.administrativeOrder
+      : inferTeacherSection(teacher) === 'administrative'
+        ? teacher?.facultyOrder ?? teacher?.departmentOrder
+        : teacher?.departmentOrder
+  );
+}
+
+function setTeacherSectionOrder(teacher, section, order) {
+  const primarySection = inferTeacherSection(teacher);
+  const field = section === 'administrative'
+    ? primarySection === 'administrative' ? 'departmentOrder' : 'administrativeOrder'
+    : primarySection === 'administrative' ? 'facultyOrder' : 'departmentOrder';
+  teacher[field] = order;
+}
+
+function applyTeacherSectionPlacement(teachers, teacher, requestedPosition, targetSection = inferTeacherSection(teacher)) {
+  const teacherDepartment = targetSection === 'faculty' && inferTeacherSection(teacher) === 'administrative'
+    ? inferTeacherAcademicDepartment(teacher)
+    : inferTeacherDepartment(teacher);
   const peers = teachers
     .map((item, index) => ({ item, index }))
     .filter(({ item }) => {
       if (item === teacher || item?.id === teacher?.id) return false;
-      if (inferTeacherSection(item) !== teacherSection) return false;
-      return teacherSection !== 'faculty' || inferTeacherDepartment(item) === teacherDepartment;
+      if (!teacherBelongsToSection(item, targetSection)) return false;
+      const peerDepartment = targetSection === 'faculty' && inferTeacherSection(item) === 'administrative'
+        ? inferTeacherAcademicDepartment(item)
+        : inferTeacherDepartment(item);
+      return targetSection !== 'faculty' || peerDepartment === teacherDepartment;
     })
     .sort((left, right) => {
-      const leftOrder = Number(left.item?.departmentOrder);
-      const rightOrder = Number(right.item?.departmentOrder);
+      const leftOrder = getTeacherSectionOrder(left.item, targetSection);
+      const rightOrder = getTeacherSectionOrder(right.item, targetSection);
       const leftHasOrder = Number.isFinite(leftOrder) && leftOrder > 0;
       const rightHasOrder = Number.isFinite(rightOrder) && rightOrder > 0;
       if (leftHasOrder && rightHasOrder && leftOrder !== rightOrder) return leftOrder - rightOrder;
@@ -1188,7 +1251,7 @@ function applyTeacherSectionPlacement(teachers, teacher, requestedPosition) {
     : peers.length + 1;
   peers.splice(safePosition - 1, 0, teacher);
   peers.forEach((item, index) => {
-    item.departmentOrder = (index + 1) * 10;
+    setTeacherSectionOrder(item, targetSection, (index + 1) * 10);
   });
 }
 
@@ -1421,6 +1484,30 @@ function inferTeacherDepartment(teacher) {
   if (/nepali/.test(qualification)) return 'Nepali';
   if (/education|management|planning/.test(qualification)) return 'Social Studies';
   return 'Social Studies';
+}
+
+function inferTeacherAcademicDepartment(teacher) {
+  const manualDepartment = String(
+    teacher?.publicDepartment || teacher?.academicDepartment || teacher?.department || ''
+  ).trim();
+  if (manualDepartment && manualDepartment !== 'Office Staff' && manualDepartment !== 'Leadership') {
+    return manualDepartment;
+  }
+
+  const combined = [teacher?.qualification, teacher?.role, teacher?.position]
+    .map((value) => String(value || '').trim().toLowerCase())
+    .join(' ');
+  if (/computer|ict/.test(combined)) return 'Computer Engineering';
+  if (/english/.test(combined)) return 'English';
+  if (/math/.test(combined)) return 'Mathematics';
+  if (/i-com/.test(combined)) return 'Intermediate in Commerce';
+  if (/science|physics|chemistry|biology/.test(combined)) return 'Science';
+  if (/business|finance|management|commerce/.test(combined)) return 'Business Studies';
+  if (/physical education|\bhealth\b/.test(combined)) return 'Physical Education';
+  if (/economics/.test(combined)) return 'Economics';
+  if (/social/.test(combined)) return 'Social Studies';
+  if (/nepali/.test(combined)) return 'Nepali';
+  return '';
 }
 
 function inferTeacherSection(teacher) {
@@ -3751,7 +3838,7 @@ Thank you for trusting us with your child's education. My promise is to keep imp
   principalHome: {
     title: 'Message From the Principal',
     greeting: 'Dear Students / Parents and Guardians,',
-    body: `It is my great pleasure to introduce Shree Kankai Secondary School Mai Nagarpalika-4, Danabari, Sitali, Ilam as a well-recognized community school of Ilam. It was founded in 2017 B.S and has managed to stand out among a group of high-quality education providers in the country.\n\nThis school, which is always motivated by a noble vision, aspires to make a significant contribution to nation-building. This school has provided time-tested instruction to all of its pupils since the beginning of its existence. It provides a vast array of options, both within and outside of our taught curriculum. This is a proven school with a positive attitude and a belief that anything is possible.`,
+    body: `It is my great pleasure to introduce Shree Kankai Secondary School Mai Nagarpalika-2, Danabari, Sitali, Ilam as a well-recognized community school of Ilam. It was founded in 2017 B.S and has managed to stand out among a group of high-quality education providers in the country.\n\nThis school, which is always motivated by a noble vision, aspires to make a significant contribution to nation-building. This school has provided time-tested instruction to all of its pupils since the beginning of its existence. It provides a vast array of options, both within and outside of our taught curriculum. This is a proven school with a positive attitude and a belief that anything is possible.`,
   },
   principalPage: {
     eyebrow: 'Message from the Principal',
@@ -3765,6 +3852,13 @@ Thank you for trusting us with your child's education. My promise is to keep imp
 function sanitizeText(value, fallback, maxLength = 220) {
   const cleaned = String(value || '').trim().slice(0, maxLength);
   return cleaned || fallback;
+}
+
+function normalizeSchoolAddressText(value, fallback, maxLength) {
+  return sanitizeText(value, fallback, maxLength).replace(
+    /Mai Nagarpalika-(\d+)/gi,
+    (address, ward) => (ward === '4' ? 'Mai Nagarpalika-2' : address)
+  );
 }
 
 function sanitizeImagePath(value, fallback) {
@@ -3816,20 +3910,20 @@ function normalizePopupSettings(raw = {}) {
     },
     latestUpdates: normalizeLatestUpdates(raw.latestUpdates),
     principalMessage: {
-      title: sanitizeText(principalMessage.title, DEFAULT_POPUP_SETTINGS.principalMessage.title, 120),
-      body: sanitizeText(principalMessage.body, DEFAULT_POPUP_SETTINGS.principalMessage.body, 5000),
+      title: normalizeSchoolAddressText(principalMessage.title, DEFAULT_POPUP_SETTINGS.principalMessage.title, 120),
+      body: normalizeSchoolAddressText(principalMessage.body, DEFAULT_POPUP_SETTINGS.principalMessage.body, 5000),
     },
     principalHome: {
-      title: sanitizeText(principalHome.title, DEFAULT_POPUP_SETTINGS.principalHome.title, 120),
-      greeting: sanitizeText(principalHome.greeting, DEFAULT_POPUP_SETTINGS.principalHome.greeting, 300),
-      body: sanitizeText(principalHome.body, DEFAULT_POPUP_SETTINGS.principalHome.body, 5000),
+      title: normalizeSchoolAddressText(principalHome.title, DEFAULT_POPUP_SETTINGS.principalHome.title, 120),
+      greeting: normalizeSchoolAddressText(principalHome.greeting, DEFAULT_POPUP_SETTINGS.principalHome.greeting, 300),
+      body: normalizeSchoolAddressText(principalHome.body, DEFAULT_POPUP_SETTINGS.principalHome.body, 5000),
     },
     principalPage: {
-      eyebrow: sanitizeText(principalPage.eyebrow, DEFAULT_POPUP_SETTINGS.principalPage.eyebrow, 120),
-      headline: sanitizeText(principalPage.headline, DEFAULT_POPUP_SETTINGS.principalPage.headline, 220),
-      greeting: sanitizeText(principalPage.greeting, DEFAULT_POPUP_SETTINGS.principalPage.greeting, 300),
-      body: sanitizeText(principalPage.body, DEFAULT_POPUP_SETTINGS.principalPage.body, 5000),
-      quote: sanitizeText(principalPage.quote, DEFAULT_POPUP_SETTINGS.principalPage.quote, 1000),
+      eyebrow: normalizeSchoolAddressText(principalPage.eyebrow, DEFAULT_POPUP_SETTINGS.principalPage.eyebrow, 120),
+      headline: normalizeSchoolAddressText(principalPage.headline, DEFAULT_POPUP_SETTINGS.principalPage.headline, 220),
+      greeting: normalizeSchoolAddressText(principalPage.greeting, DEFAULT_POPUP_SETTINGS.principalPage.greeting, 300),
+      body: normalizeSchoolAddressText(principalPage.body, DEFAULT_POPUP_SETTINGS.principalPage.body, 5000),
+      quote: normalizeSchoolAddressText(principalPage.quote, DEFAULT_POPUP_SETTINGS.principalPage.quote, 1000),
     },
     updatedAt: raw.updatedAt || null,
   };
@@ -3936,6 +4030,60 @@ function sanitizeNoticeLinkUrl(value) {
   return `/${cleaned.replace(/^\/+/, '')}`;
 }
 
+function sanitizeNoticeImagePath(value) {
+  const cleaned = String(value || '').trim().replace(/\\/g, '/');
+  const match = cleaned.match(/^\/?photos\/Notices\/([a-z0-9][a-z0-9._-]*)$/i);
+  return match ? `/photos/Notices/${match[1]}` : '';
+}
+
+function saveNoticeImage(file) {
+  const buffer = file?.buffer;
+  const declaredExtension = getTeacherPhotoExtension(file?.mimetype, file?.originalname);
+  if (!Buffer.isBuffer(buffer) || !buffer.length || !declaredExtension) {
+    throw new Error('The selected notice image is not a supported image file.');
+  }
+  if (buffer.length > MAX_NOTICE_IMAGE_UPLOAD_BYTES) {
+    throw new Error('Notice images must be smaller than 8 MB.');
+  }
+  const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  const isPng = buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const isGif = /^GIF8[79]a$/.test(buffer.subarray(0, 6).toString('ascii'));
+  const isWebp =
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+  if (!isJpeg && !isPng && !isGif && !isWebp) {
+    throw new Error('The uploaded file is not a valid JPG, PNG, WEBP, or GIF image.');
+  }
+  const extension = isJpeg ? '.jpg' : isPng ? '.png' : isGif ? '.gif' : '.webp';
+
+  const baseName = slugifyAssetName(
+    path.basename(file.originalname || 'notice-image', path.extname(file.originalname || '')).slice(0, 80),
+    'notice-image'
+  );
+  const fileName = `${baseName}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}${extension}`;
+  fs.mkdirSync(NOTICE_IMAGE_DIR, { recursive: true });
+  const imagePath = path.join(NOTICE_IMAGE_DIR, fileName);
+  fs.writeFileSync(imagePath, buffer);
+  if (fs.statSync(imagePath).size !== buffer.length) {
+    fs.rmSync(imagePath, { force: true });
+    throw new Error('The notice image could not be saved completely.');
+  }
+  return `/photos/Notices/${fileName}`;
+}
+
+function deleteNoticeImage(imagePath) {
+  const safePath = sanitizeNoticeImagePath(imagePath);
+  if (!safePath) return;
+  const fileName = path.posix.basename(safePath);
+  const absolutePath = path.join(NOTICE_IMAGE_DIR, fileName);
+  if (path.dirname(absolutePath) !== NOTICE_IMAGE_DIR) return;
+  try {
+    fs.rmSync(absolutePath, { force: true });
+  } catch (error) {
+    console.error('Failed to remove replaced notice image:', error);
+  }
+}
+
 function buildNoticeAdminRedirect({ message = '', error = '', editId = '' } = {}) {
   const params = new URLSearchParams();
   if (message) params.set('message', message);
@@ -3951,6 +4099,7 @@ function mapNoticeForPublic(notice) {
     id: String(notice?._id || '').trim(),
     title: sanitizeText(notice?.title, 'School Notice', 120),
     message: sanitizeText(notice?.message, '', 720),
+    imagePath: sanitizeNoticeImagePath(notice?.imagePath),
     publishedOn: sanitizeNoticeDate(notice?.publishedOn, getTodayNoticeDate()),
     pinned: Boolean(notice?.pinned),
     linkLabel: linkUrl ? sanitizeText(notice?.linkLabel, 'Read Notice', 40) : '',
@@ -3994,6 +4143,22 @@ function getAdminLoginMessage(req) {
   }
   return '';
 }
+
+app.use((req, res, next) => {
+  if (req.method !== 'POST' || req.path !== '/admin/notices') {
+    return next();
+  }
+  if (!req.session?.adminId || !isTrustedSameOriginRequest(req)) {
+    return next();
+  }
+
+  return noticeImageUpload.single('image')(req, res, (error) => {
+    if (error) {
+      req.noticeUploadError = error;
+    }
+    return next();
+  });
+});
 
 app.use((req, res, next) => {
   const needsAdminCsrfToken = req.path === '/admin/login' || req.path.startsWith('/admin/');
@@ -5407,6 +5572,11 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
     : requestedSection;
   const placementInput = String(req.body.departmentPosition || '').trim();
   const departmentPosition = placementInput ? Number(placementInput) : null;
+  const includeAdministrative = section === 'faculty' && req.body.additionalSection === 'administrative';
+  const facultyPlacementInput = String(req.body.facultyPosition || '').trim();
+  const facultyPosition = facultyPlacementInput ? Number(facultyPlacementInput) : null;
+  const administrativePlacementInput = String(req.body.administrativePosition || '').trim();
+  const administrativePosition = administrativePlacementInput ? Number(administrativePlacementInput) : null;
   const isManagementSection = section === 'management';
   const managementCommitteeRoles = ['Chairperson', 'Member', 'Member Secretary'];
   const isManagementRole = managementCommitteeRoles.includes(role);
@@ -5448,6 +5618,28 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
       })
     );
   }
+  if (
+    facultyPlacementInput &&
+    (!Number.isInteger(facultyPosition) || facultyPosition < 1)
+  ) {
+    return res.redirect(
+      buildTeacherAdminRedirect({
+        error: 'Faculty position must be a whole number starting from 1.',
+        editId,
+      })
+    );
+  }
+  if (
+    administrativePlacementInput &&
+    (!Number.isInteger(administrativePosition) || administrativePosition < 1)
+  ) {
+    return res.redirect(
+      buildTeacherAdminRedirect({
+        error: 'Administrative Staff position must be a whole number starting from 1.',
+        editId,
+      })
+    );
+  }
   if (!name || !role || (!isManagementSection && (!experience || !department || !email))) {
     return res.redirect(
       buildTeacherAdminRedirect({
@@ -5460,6 +5652,19 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
   }
 
   const teachers = loadTeachers();
+  teachers.forEach((teacher) => {
+    const savedFacultyOrder = Number(teacher?.facultyOrder);
+    const existingSectionOrder = Number(teacher?.departmentOrder);
+    if (
+      inferTeacherSection(teacher) === 'administrative' &&
+      inferTeacherAcademicDepartment(teacher) &&
+      (!Number.isFinite(savedFacultyOrder) || savedFacultyOrder < 1) &&
+      Number.isFinite(existingSectionOrder) &&
+      existingSectionOrder > 0
+    ) {
+      teacher.facultyOrder = existingSectionOrder;
+    }
+  });
   const normalizedName = name.toLowerCase();
   const normalizedRole = role.toLowerCase();
   const normalizedQualification = qualification.toLowerCase();
@@ -5519,6 +5724,7 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
       name,
       role,
       section: section || inferTeacherSection(existingTeacher),
+      additionalSections: includeAdministrative ? ['administrative'] : [],
       qualification,
       experience,
       email,
@@ -5533,10 +5739,18 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
     Object.keys(nextTeacher).forEach((key) => {
       if (!nextTeacher[key]) delete nextTeacher[key];
     });
+    if (!includeAdministrative) {
+      delete nextTeacher.additionalSections;
+      delete nextTeacher.administrativeOrder;
+    }
 
     teachers[teacherIndex] = nextTeacher;
-    if (departmentPosition) {
-      applyTeacherSectionPlacement(teachers, nextTeacher, departmentPosition);
+    applyTeacherSectionPlacement(teachers, nextTeacher, departmentPosition);
+    if (section === 'administrative' && inferTeacherAcademicDepartment(nextTeacher)) {
+      applyTeacherSectionPlacement(teachers, nextTeacher, facultyPosition, 'faculty');
+    }
+    if (includeAdministrative) {
+      applyTeacherSectionPlacement(teachers, nextTeacher, administrativePosition, 'administrative');
     }
     saveTeachers(teachers);
 
@@ -5562,6 +5776,7 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
     name,
     role,
     section: section || 'faculty',
+    additionalSections: includeAdministrative ? ['administrative'] : [],
     qualification,
     experience,
     email,
@@ -5575,6 +5790,12 @@ app.post('/admin/teachers', requireAdmin, (req, res) => {
   });
 
   applyTeacherSectionPlacement(teachers, teacher, departmentPosition);
+  if (section === 'administrative' && inferTeacherAcademicDepartment(teacher)) {
+    applyTeacherSectionPlacement(teachers, teacher, facultyPosition, 'faculty');
+  }
+  if (includeAdministrative) {
+    applyTeacherSectionPlacement(teachers, teacher, administrativePosition, 'administrative');
+  }
 
   let insertIndex = -1;
   teachers.forEach((existingTeacher, index) => {
@@ -5624,7 +5845,19 @@ app.post('/admin/teachers/delete', requireAdmin, (req, res) => {
   return res.redirect(`/admin/teachers?message=${encodeURIComponent(message)}`);
 });
 
-app.post('/admin/notices', requireAdmin, async (req, res) => {
+app.post(
+  '/admin/notices',
+  requireAdmin,
+  async (req, res) => {
+  if (req.noticeUploadError) {
+    const error = req.noticeUploadError;
+    const noticeId = String(req.body?.id || '').trim();
+    const uploadMessage = error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE'
+      ? 'Notice images must be smaller than 8 MB.'
+      : error.message || 'Unable to read the notice image.';
+    return res.redirect(buildNoticeAdminRedirect({ error: uploadMessage, editId: noticeId }));
+  }
+
   const noticeId = String(req.body.id || '').trim();
   const title = String(req.body.title || '').trim().slice(0, 120);
   const message = String(req.body.message || '').trim().slice(0, 720);
@@ -5660,20 +5893,43 @@ app.post('/admin/notices', requireAdmin, async (req, res) => {
       );
     }
 
-    const existingNotice = await Notice.findById(noticeId).select('_id').lean();
+    const existingNotice = await Notice.findById(noticeId).select('_id imagePath').lean();
     if (!existingNotice) {
       return res.redirect(
         buildNoticeAdminRedirect({ error: 'Notice not found.', editId: noticeId })
       );
     }
 
-    await Notice.findByIdAndUpdate(noticeId, { $set: payload });
+    const previousImagePath = sanitizeNoticeImagePath(existingNotice.imagePath);
+    let nextImagePath = req.body.removeImage === 'on' ? '' : previousImagePath;
+    try {
+      if (req.file) {
+        nextImagePath = saveNoticeImage(req.file);
+      }
+      payload.imagePath = nextImagePath;
+      await Notice.findByIdAndUpdate(noticeId, { $set: payload });
+    } catch (error) {
+      if (nextImagePath && nextImagePath !== previousImagePath) deleteNoticeImage(nextImagePath);
+      console.error('Failed to update notice:', error);
+      return res.redirect(
+        buildNoticeAdminRedirect({ error: 'Unable to save the notice right now.', editId: noticeId })
+      );
+    }
+    if (previousImagePath && previousImagePath !== nextImagePath) deleteNoticeImage(previousImagePath);
     return res.redirect(buildNoticeAdminRedirect({ message: 'Notice updated successfully.' }));
   }
 
-  await Notice.create(payload);
+  try {
+    payload.imagePath = req.file ? saveNoticeImage(req.file) : '';
+    await Notice.create(payload);
+  } catch (error) {
+    if (payload.imagePath) deleteNoticeImage(payload.imagePath);
+    console.error('Failed to create notice:', error);
+    return res.redirect(buildNoticeAdminRedirect({ error: 'Unable to save the notice right now.' }));
+  }
   return res.redirect(buildNoticeAdminRedirect({ message: 'Notice added successfully.' }));
-});
+  }
+);
 
 app.post('/admin/notices/latest-updates', requireAdmin, async (req, res) => {
   const current = await getPopupSettings();
@@ -5702,6 +5958,7 @@ app.post('/admin/notices/delete', requireAdmin, async (req, res) => {
     return res.redirect('/admin/notices?error=Notice%20not%20found.');
   }
 
+  deleteNoticeImage(deletedNotice.imagePath);
   return res.redirect('/admin/notices?message=Notice%20deleted%20successfully.');
 });
 

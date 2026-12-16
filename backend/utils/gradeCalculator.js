@@ -1,3 +1,5 @@
+// Validates subject marks and calculates component grades, weighted subject points, and overall results.
+// The result form supports a fixed range of subject rows.
 const MIN_SUBJECTS = 6;
 const MAX_SUBJECTS = 9;
 
@@ -34,28 +36,33 @@ const GRADE_SCALE = Object.freeze([
   { minimumScore: 50, letterGrade: 'C+', gpa: 2.4 },
   { minimumScore: 40, letterGrade: 'C', gpa: 2.0 },
   { minimumScore: 35, letterGrade: 'D', gpa: 1.6 },
-  { minimumScore: Number.NEGATIVE_INFINITY, letterGrade: 'F', gpa: 0.0 },
+  { minimumScore: Number.NEGATIVE_INFINITY, letterGrade: 'NG', gpa: 0.0 },
 ]);
 
+// Convert form and database values to numbers without allowing NaN or Infinity through.
 function toFiniteNumber(value, fallback = 0) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+// Keep marks and credits within the limits used by the selected subject configuration.
 function clampNumber(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
+// Round output values consistently before storing or displaying them.
 function roundTo(value, digits) {
   return Number(toFiniteNumber(value, 0).toFixed(digits));
 }
 
+// Express may parse one submitted field as a scalar and repeated fields as an array.
 function normalizeToArray(value) {
   if (Array.isArray(value)) return value;
   if (typeof value === 'undefined') return [];
   return [value];
 }
 
+// Limit the number of subject rows to the range supported by the result form.
 function clampSubjectCount(value) {
   const safeCount = Math.trunc(toFiniteNumber(value, MIN_SUBJECTS));
   return clampNumber(safeCount, MIN_SUBJECTS, MAX_SUBJECTS);
@@ -63,6 +70,7 @@ function clampSubjectCount(value) {
 
 function gradeFromScore(score) {
   const numericScore = toFiniteNumber(score, 0);
+  // Grade bands are ordered high to low, so the first satisfied threshold wins.
   const matchedBand =
     GRADE_SCALE.find((band) => numericScore >= band.minimumScore) ||
     GRADE_SCALE[GRADE_SCALE.length - 1];
@@ -75,17 +83,20 @@ function gradeFromScore(score) {
   };
 }
 
+// Treat either legacy F values or current NG values as a failing result.
 function isFailingGrade(value) {
   const normalized = String(value || '').trim().toUpperCase();
   return normalized === 'F' || normalized === 'NG';
 }
 
+// Unknown modes use the standard theory/practical distribution.
 function normalizeSubjectMode(value) {
   return String(value || '').trim() === SUBJECT_MODE_50_50
     ? SUBJECT_MODE_50_50
     : SUBJECT_MODE_75_25;
 }
 
+// Computer-related subjects use equal theory and practical mark maxima.
 function isComputerSubjectName(value) {
   const normalizedName = String(value || '')
     .trim()
@@ -97,10 +108,12 @@ function isComputerSubjectName(value) {
   return /\b(computer|programming|software|website|web design|java|microprocessor|database|data base|data structure|visual programming|operating system|electro system|aoc|wmat|os)\b/.test(normalizedName);
 }
 
+// Return the configured maximum marks and practical pass rule for a subject mode.
 function getSubjectMarkConfig(mode) {
   return SUBJECT_MARK_CONFIG[normalizeSubjectMode(mode)] || SUBJECT_MARK_CONFIG[SUBJECT_MODE_75_25];
 }
 
+// Convert repeated form fields into normalized subject records; blank rows are ignored.
 function parseSubjectInputs(body = {}) {
   const names = normalizeToArray(body.subjectName);
   const credits = normalizeToArray(body.credit);
@@ -133,6 +146,7 @@ function parseSubjectInputs(body = {}) {
   return subjects;
 }
 
+// Calculate component grades first, then combine their credit-weighted points.
 function buildCalculatedSubject(subject = {}) {
   const name = String(subject.name || '').trim();
   const mode = isComputerSubjectName(name)
@@ -144,11 +158,20 @@ function buildCalculatedSubject(subject = {}) {
   const pr = clampNumber(toFiniteNumber(subject.pr, 0), PRACTICAL_MIN, markConfig.practicalMax);
 
   const finalScore = clampNumber(th + pr, FINAL_SCORE_MIN, FINAL_SCORE_MAX);
-  const practicalPassMark = roundTo((markConfig.practicalMax * markConfig.practicalPassPercent) / 100, 2);
-  const hasPracticalFailure = pr < practicalPassMark;
-  const gradeInfo = hasPracticalFailure
-    ? { grade: 'NG', gpa: 0 }
-    : gradeFromScore(finalScore);
+  const theoryPercentage = (th / markConfig.theoryMax) * 100;
+  const practicalPercentage = (pr / markConfig.practicalMax) * 100;
+  // A subject is NG if either component misses its independent minimum threshold.
+  const theoryPass = theoryPercentage >= 35;
+  const practicalPass = practicalPercentage >= markConfig.practicalPassPercent;
+  const theoryGradeInfo = theoryPass ? gradeFromScore(theoryPercentage) : { grade: 'NG', gpa: 0 };
+  const practicalGradeInfo = practicalPass ? gradeFromScore(practicalPercentage) : { grade: 'NG', gpa: 0 };
+  // Divide subject credit in proportion to each component's share of total marks.
+  const theoryCredit = roundTo(credit * markConfig.theoryMax / FINAL_SCORE_MAX, 3);
+  const practicalCredit = roundTo(credit * markConfig.practicalMax / FINAL_SCORE_MAX, 3);
+  const hasComponentFailure = !theoryPass || !practicalPass;
+  const weightedGradePoints = theoryCredit * theoryGradeInfo.gpa + practicalCredit * practicalGradeInfo.gpa;
+  // A failed component overrides the combined grade, even when total marks pass.
+  const subjectGradeInfo = hasComponentFailure ? { grade: 'NG', gpa: 0 } : gradeFromScore(finalScore);
 
   return {
     name,
@@ -158,29 +181,39 @@ function buildCalculatedSubject(subject = {}) {
     pr,
     theoryMax: markConfig.theoryMax,
     practicalMax: markConfig.practicalMax,
+    theoryPercentage: roundTo(theoryPercentage, 4),
+    practicalPercentage: roundTo(practicalPercentage, 4),
+    theoryGrade: theoryGradeInfo.grade,
+    theoryGradePoint: theoryGradeInfo.gpa,
+    practicalGrade: practicalGradeInfo.grade,
+    practicalGradePoint: practicalGradeInfo.gpa,
+    theoryCredit,
+    practicalCredit,
+    weightedGradePoints: roundTo(weightedGradePoints, 4),
     // Keep both naming styles for compatibility with existing templates/data.
-    finalGrade: gradeInfo.grade,
-    gradePoint: gradeInfo.gpa,
-    grade: gradeInfo.grade,
-    gpa: gradeInfo.gpa,
+    finalGrade: subjectGradeInfo.grade,
+    gradePoint: credit > 0 ? roundTo(weightedGradePoints / credit, 4) : 0,
+    grade: subjectGradeInfo.grade,
+    gpa: credit > 0 ? roundTo(weightedGradePoints / credit, 4) : 0,
   };
 }
 
+// Build the overall result from normalized subjects and their component-weighted points.
 function calculateResult(subjectInputs = []) {
   const subjects = subjectInputs.map(buildCalculatedSubject);
 
   const totalObtainedRaw = subjects.reduce((sum, subject) => sum + subject.th + subject.pr, 0);
   const totalMax = subjects.length * FINAL_SCORE_MAX;
-  const percentage =
-    totalMax > 0 ? roundTo((totalObtainedRaw / totalMax) * 100, 2) : 0;
-
-  const overallGradeInfo = gradeFromScore(percentage);
   const totalCredits = subjects.reduce((sum, subject) => sum + subject.credit, 0);
-  const weightedGradePoints = subjects.reduce((sum, subject) => sum + subject.gradePoint * subject.credit, 0);
+  const weightedGradePoints = subjects.reduce((sum, subject) => sum + subject.weightedGradePoints, 0);
+  const weightedScores = subjects.reduce((sum, subject) => sum + (subject.th + subject.pr) * subject.credit, 0);
+  const percentage = totalCredits > 0
+    ? roundTo(weightedScores / totalCredits, 2)
+    : (totalMax > 0 ? roundTo((totalObtainedRaw / totalMax) * 100, 2) : 0);
+  const overallGradeInfo = gradeFromScore(percentage);
+  // Preserve the NEB fail rule: any NG subject makes the overall result NG.
   const hasFailingSubject = subjects.some((subject) => isFailingGrade(subject.finalGrade || subject.grade));
-  const overallGPA = hasFailingSubject
-    ? 0
-    : (totalCredits > 0 ? roundTo(weightedGradePoints / totalCredits, 3) : 0);
+  const overallGPA = totalCredits > 0 ? roundTo(weightedGradePoints / totalCredits, 2) : 0;
 
   return {
     subjects,
@@ -197,6 +230,7 @@ module.exports = {
   MAX_SUBJECTS,
   clampSubjectCount,
   gradeFromScore,
+  getSubjectMarkConfig,
   normalizeSubjectMode,
   parseSubjectInputs,
   calculateResult,

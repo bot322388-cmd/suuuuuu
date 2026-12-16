@@ -1,0 +1,68 @@
+<%# EJS template for admission request management. %>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title><%= title %></title>
+  <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20260227a" />
+  <link rel="stylesheet" href="/css/style.css?v=responsive20261209a" />
+</head>
+<body class="admin-single-tab-ready">
+  <main class="admin-layout fade-in">
+    <%- include('../partials/admin-sidebar', { activePage: 'admissions' }) %>
+    <section class="admin-content slide-up premium-admin-content admissions-admin-page">
+      <header class="admin-page-head glass-card premium-page-head admissions-page-head">
+        <div>
+          <p class="admin-head-kicker">Student Services · Secure Records</p>
+          <h1>Admission Requests</h1>
+          <p class="admin-page-subtitle">Review student applications, contact details, and submitted documents.</p>
+        </div>
+        <div class="admin-page-metrics"><div class="metric-chip"><span>Total Applications</span><strong><%= admissionRequests.length %></strong></div></div>
+      </header>
+      <div class="admin-quick-actions"><a href="/admin/dashboard" class="btn-ghost">Back to Dashboard</a></div>
+      <% if (message) { %><div class="alert alert-success"><%= message %></div><% } %>
+      <% if (!admissionRequests.length) { %>
+        <section class="glass-card admissions-empty"><span aria-hidden="true">✦</span><h2>No applications yet</h2><p>New admission submissions will appear here.</p></section>
+      <% } else { %>
+        <section class="admission-admin-list" aria-label="Admission applications">
+          <% admissionRequests.forEach((item) => { %>
+            <article class="glass-card admission-admin-card">
+              <div class="admission-admin-card-head">
+                <% if (item.files && item.files.studentPhoto && item.files.studentPhoto.gridFsId) { %>
+                  <a class="admission-admin-photo-link" href="/admin/admissions/<%= encodeURIComponent(item.id) %>/studentPhoto" target="_blank" rel="noopener" aria-label="Open student photo">
+                    <img class="admission-admin-photo" src="/admin/admissions/<%= encodeURIComponent(item.id) %>/studentPhoto" alt="Photo of <%= item.studentName || 'applicant' %>" loading="lazy" />
+                  </a>
+                <% } else { %><div class="admission-admin-photo-placeholder" aria-hidden="true">Photo</div><% } %>
+                <div class="admission-admin-student-title"><p class="admission-admin-kicker">Application · <%= item.applyingGrade || 'Grade not specified' %></p><h2><%= item.studentName || 'Student application' %></h2></div>
+                <span class="admission-admin-date"><%= item.submittedAt ? new Date(item.submittedAt).toLocaleString() : 'Date unavailable' %></span>
+              </div>
+              <div class="admission-admin-fields">
+                <div class="admission-admin-field"><strong>Date of Birth</strong><span><%= item.dateOfBirth || '-' %></span></div>
+                <div class="admission-admin-field"><strong>Previous School</strong><span><%= item.previousSchool || '-' %></span></div>
+                <div class="admission-admin-field"><strong>Parent / Guardian</strong><span><%= item.parentName || '-' %></span></div>
+                <div class="admission-admin-field"><strong>Phone</strong><span><%= item.phoneNumber || '-' %></span></div>
+                <div class="admission-admin-field"><strong>Email</strong><span><%= item.email || '-' %></span></div>
+                <div class="admission-admin-field"><strong>Address</strong><span><%= item.address || '-' %></span></div>
+              </div>
+              <% if (item.additionalNotes) { %><div class="admission-admin-notes"><strong>Additional Notes</strong><p><%= item.additionalNotes %></p></div><% } %>
+              <div class="admission-admin-card-foot">
+                <div class="admission-admin-files">
+                  <% if (item.files && item.files.latestGradeSheet) { %><a class="btn-ghost btn-small" href="/admin/admissions/<%= encodeURIComponent(item.id) %>/latestGradeSheet" target="_blank" rel="noopener">View Grade Sheet <span aria-hidden="true">↗</span></a><% } %>
+                </div>
+                <form action="/admin/admissions/<%= encodeURIComponent(item.id) %>/delete" method="POST" data-confirm="Delete this application and its uploaded files? This cannot be undone.">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                  <button class="admission-admin-delete" type="submit">Delete application</button>
+                </form>
+              </div>
+            </article>
+          <% }) %>
+        </section>
+      <% } %>
+    </section>
+  </main>
+  <script src="/js/script.js?v=admin-popup20261202c"></script>
+</body>
+</html>

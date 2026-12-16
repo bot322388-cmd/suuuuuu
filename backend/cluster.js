@@ -1,5 +1,5 @@
+// Optional clustered server launcher; WEB_CONCURRENCY sets the number of application workers.
 const cluster = require('cluster');
-const os = require('os');
 
 const configuredWorkerCount = Number.parseInt(String(process.env.WEB_CONCURRENCY || '').trim(), 10);
 const workerCount = Number.isFinite(configuredWorkerCount) && configuredWorkerCount > 0

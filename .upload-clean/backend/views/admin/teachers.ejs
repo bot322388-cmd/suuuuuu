@@ -1,14 +1,13 @@
+<%# Staged EJS template for teachers. %>
 <% const totalTeachers=Array.isArray(teachers) ? teachers.length : 0; const teachersWithPhotos=Array.isArray(teachers) ?
   teachers.filter((teacher)=> teacher && teacher.img).length : 0;
   const photoCoverage = totalTeachers ? Math.round((teachersWithPhotos / totalTeachers) * 100) : 0;
 
   const sectionCounts = Array.isArray(teachers)
   ? teachers.reduce((counts, teacher) => {
-  const rawSection = teacher && teacher.section ? String(teacher.section).trim().toLowerCase() : '';
-  let section = 'faculty';
-  if (rawSection === 'management' || rawSection === 'management committee') section = 'management';
-  else if (rawSection === 'administrative' || rawSection === 'administrative staff') section = 'administrative';
-  counts[section] = (counts[section] || 0) + 1;
+  getTeacherSections(teacher).forEach((section) => {
+    counts[section] = (counts[section] || 0) + 1;
+  });
   return counts;
   }, { faculty: 0, administrative: 0, management: 0 })
   : { faculty: 0, administrative: 0, management: 0 };
@@ -18,6 +17,14 @@
   const currentDepartment = editingTeacher ? (editingTeacher.department || '') : '';
   const currentDepartmentPosition = editingTeacher && editingTeacher.departmentOrder ?
   Math.ceil(Number(editingTeacher.departmentOrder) / 10) : '';
+  const currentFacultyPosition = editingTeacher &&
+  (editingTeacher.facultyOrder || (editingTeacher.section === 'administrative' ? editingTeacher.departmentOrder : 0)) ?
+  Math.ceil(Number(editingTeacher.facultyOrder || editingTeacher.departmentOrder) / 10) : '';
+  const currentAdministrativePosition = editingTeacher && editingTeacher.administrativeOrder ?
+  Math.ceil(Number(editingTeacher.administrativeOrder) / 10) : '';
+  const currentAlsoAdministrative = editingTeacher &&
+  Array.isArray(editingTeacher.additionalSections) &&
+  editingTeacher.additionalSections.includes('administrative');
   const editingTeacherPhotoSrc = editingTeacher && editingTeacher.img ? (editingTeacher.img.startsWith('/') ?
   editingTeacher.img : '/' + editingTeacher.img) : '';
   const editingTeacherInitials = editingTeacher
@@ -31,6 +38,10 @@
 
   function selectedIf(condition) {
   return condition ? 'selected' : '';
+  }
+
+  function checkedIf(condition) {
+  return condition ? 'checked' : '';
   }
 
   function roleLabel(teacher) {
@@ -50,18 +61,60 @@
   if (normalized === 'administrative') return 'Administrative Staff';
   return 'Faculty Members';
   }
+
+  function inferTeacherAcademicDepartment(teacher) {
+  const manualDepartment = String(teacher && (teacher.publicDepartment || teacher.academicDepartment || teacher.department) || '').trim();
+  if (manualDepartment && manualDepartment !== 'Office Staff' && manualDepartment !== 'Leadership') {
+  return manualDepartment;
+  }
+  const combined = [
+  teacher && teacher.qualification,
+  teacher && teacher.role,
+  teacher && teacher.position
+  ].map((value) => String(value || '').trim().toLowerCase()).join(' ');
+  if (/computer|ict/.test(combined)) return 'Computer Engineering';
+  if (/english/.test(combined)) return 'English';
+  if (/math/.test(combined)) return 'Mathematics';
+  if (/i-com/.test(combined)) return 'Intermediate in Commerce';
+  if (/science|physics|chemistry|biology/.test(combined)) return 'Science';
+  if (/business|finance|management|commerce/.test(combined)) return 'Business Studies';
+  if (/physical education|\bhealth\b/.test(combined)) return 'Physical Education';
+  if (/economics/.test(combined)) return 'Economics';
+  if (/social/.test(combined)) return 'Social Studies';
+  if (/nepali/.test(combined)) return 'Nepali';
+  return '';
+  }
+
+  function getTeacherDisplayDepartment(teacher) {
+  const department = String(teacher && teacher.department || '').trim();
+  if (department === 'Leadership') return inferTeacherAcademicDepartment(teacher) || department;
+  return department || inferTeacherAcademicDepartment(teacher) || 'Public profile';
+  }
+
+  function getTeacherSections(teacher) {
+  const sections = new Set([normalizeSection(teacher && teacher.section)]);
+  if (Array.isArray(teacher && teacher.additionalSections)) {
+  teacher.additionalSections.forEach((section) => sections.add(normalizeSection(section)));
+  }
+  if (sections.has('administrative') && inferTeacherAcademicDepartment(teacher)) {
+  sections.add('faculty');
+  }
+  return Array.from(sections);
+  }
   %>
   <!DOCTYPE html>
   <html lang="en">
 
   <head>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>
       <%= title %>
     </title>
     <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20260227a" />
-    <link rel="stylesheet" href="/css/style.css?v=20261001teacherspremium1" />
+    <link rel="stylesheet" href="/css/style.css?v=20261029dualteamlisting1" />
   </head>
 
   <body class="admin-single-tab-ready">
@@ -272,6 +325,48 @@
                                 </select>
                               </label>
 
+                              <label data-teacher-faculty-position-field>
+                                Position in Faculty Members
+                                <select name="facultyPosition" data-teacher-faculty-position>
+                                  <option value="" <%=selectedIf(!currentFacultyPosition) %>>Add at the end</option>
+                                  <% Array.from({ length: 20 }, (_, index)=> index + 1).forEach((position) => { %>
+                                    <option value="<%= position %>" <%=selectedIf(currentFacultyPosition===position)
+                                      %>><%= position %>
+                                    </option>
+                                    <% }) %>
+                                      <% if (currentFacultyPosition && currentFacultyPosition> 20) { %>
+                                        <option value="<%= currentFacultyPosition %>" selected>
+                                          <%= currentFacultyPosition %>
+                                        </option>
+                                        <% } %>
+                                </select>
+                              </label>
+
+                              <label data-teacher-additional-section-field>
+                                <span>
+                                  <input type="checkbox" name="additionalSection" value="administrative"
+                                    data-teacher-additional-section <%=checkedIf(currentAlsoAdministrative) %> />
+                                  Also show in Administrative Staff
+                                </span>
+                              </label>
+
+                              <label data-teacher-administrative-position-field>
+                                Position in Administrative Staff
+                                <select name="administrativePosition" data-teacher-administrative-position>
+                                  <option value="" <%=selectedIf(!currentAdministrativePosition) %>>Add at the end</option>
+                                  <% Array.from({ length: 20 }, (_, index)=> index + 1).forEach((position) => { %>
+                                    <option value="<%= position %>"
+                                      <%=selectedIf(currentAdministrativePosition===position) %>><%= position %>
+                                    </option>
+                                    <% }) %>
+                                      <% if (currentAdministrativePosition && currentAdministrativePosition> 20) { %>
+                                        <option value="<%= currentAdministrativePosition %>" selected>
+                                          <%= currentAdministrativePosition %>
+                                        </option>
+                                        <% } %>
+                                </select>
+                              </label>
+
                               <label data-teacher-general-field>
                                 Qualification
                                 <input type="text" name="qualification" placeholder="B.Ed., M.Ed., M.E."
@@ -292,7 +387,8 @@
 
                               <p class="popup-settings-subtitle" data-teacher-position-help>
                                 Use Position in Section to choose the order: 1 is first, 2 is second, 3 is third. Leave
-                                it empty to add the profile last.
+                                it empty to add the profile last. A profile shown in both Faculty and Administrative
+                                Staff has an independent position in each section.
                               </p>
                             </div>
                           </article>
@@ -474,15 +570,17 @@
                                 <% teachers.forEach((teacher)=> { %>
                                   <% const photoSrc=teacher.img ? (teacher.img.startsWith('/') ? teacher.img : '/' +
                                     teacher.img) : '' ; %>
-                                    <% const normalizedSection=normalizeSection(teacher.section); %>
-                                      <% const sectionText=sectionLabel(teacher.section); %>
-                                        <% const searchText=[teacher.name, teacher.role || teacher.position,
+                                    <% const teacherSections=getTeacherSections(teacher); %>
+                                      <% const normalizedSection=teacherSections.join(','); %>
+                                      <% const sectionText=teacherSections.map(sectionLabel).join(' / '); %>
+                                        <% const displayDepartment=getTeacherDisplayDepartment(teacher); %>
+                                          <% const searchText=[teacher.name, teacher.role || teacher.position,
                                           normalizedSection, sectionText, teacher.qualification,
-                                          teacher.department].filter(Boolean).join(' ').toLowerCase(); %>
+                                          displayDepartment].filter(Boolean).join(' ').toLowerCase(); %>
                   <tr data-teacher-row data-search-text="<%= searchText %>" data-section="<%= normalizedSection %>">
                     <td>
                       <strong><%= teacher.name %></strong>
-                      <span class="table-sub"><%= teacher.department || ' Public profile' %></span>
+                      <span class="table-sub"><%= displayDepartment %></span>
                                           </td>
                                           <td>
                                             <%= roleLabel(teacher) %>
@@ -527,7 +625,7 @@
         </section>
     </main>
 
-    <script src="/js/script.js?v=20261003committeeform3"></script>
+    <script src="/js/script.js?v=20261029teacheradminindependentorders1"></script>
   </body>
 
   </html>

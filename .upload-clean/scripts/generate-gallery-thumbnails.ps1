@@ -1,3 +1,4 @@
+# Staged PowerShell utility: generate gallery thumbnails.
 param(
   [string]$Root = "frontend/photos",
   [int]$MaxLongEdge = 640,

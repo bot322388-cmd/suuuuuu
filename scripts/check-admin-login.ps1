@@ -1,3 +1,4 @@
+# Manual HTTP check for a successful admin login using supplied test credentials.
 param(
   [Parameter(Mandatory = $true)]
   [string]$Username,

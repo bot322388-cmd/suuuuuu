@@ -1,3 +1,4 @@
+// Mongoose model for public school notices and their display metadata.
 const mongoose = require('mongoose');
 
 const NoticeSchema = new mongoose.Schema(
@@ -11,6 +12,7 @@ const NoticeSchema = new mongoose.Schema(
     },
     pinned: { type: Boolean, default: false },
     active: { type: Boolean, default: true },
+    imagePath: { type: String, default: '', trim: true, maxlength: 300 },
     linkLabel: { type: String, default: '', trim: true, maxlength: 40 },
     linkUrl: { type: String, default: '', trim: true, maxlength: 300 },
   },

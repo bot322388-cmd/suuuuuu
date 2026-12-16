@@ -1,42 +1,63 @@
 # Kankai Secondary School Result Portal
 
-Express + EJS result portal with a MongoDB backend and static public pages.
+Express + EJS website with a MongoDB backend. It includes static school pages, student results, an admin portal, uploads, and email notifications.
 
-## Requirements
-- Node.js 24.13.1, npm 11.19.0
-- MongoDB connection string (Atlas or self-hosted)
+## NepalCloud cPanel deployment
 
-## Setup
-1. Create a `.env` file and fill every value needed by the app.
-2. Install deps: `npm install`.
-3. Local dev (single process): `npm run start:single` or `npm run dev` (nodemon).
-4. Production: `npm start` (uses `backend/cluster.js`; set `WEB_CONCURRENCY` as needed).
+The NepalCloud Unlimited plan lists Node.js applications and cPanel. This project needs a Node.js app and an external MongoDB service; the plan's MySQL databases are not a substitute for MongoDB. Confirm cPanel offers the app's required Node.js version before deployment. `package.json` currently requires Node.js 24.13.1 or later in major version 24.
 
-## Key Environment Variables
-- `MONGODB_URI` (required): primary Mongo connection string.
-- `MONGODB_URI_FALLBACK` (optional): fallback direct URI.
-- `MONGODB_DB_NAME`: database name (default `kankai_result_db`).
-- `SESSION_SECRET` (required): unique random string for cookies (use at least 32 random bytes).
-- `SESSION_MAX_AGE_MS`: session lifetime in ms (default 30 minutes).
-- `ADMIN_USERNAME` / `ADMIN_PASSWORD` (required): bootstrap admin; set `ADMIN_SEED_ENABLED=false` after first run if desired.
-- `CLEAR_DB_SECRET` (required): unique password for the "Clear Database" admin action; do not reuse the admin password.
-- `ADMIN_PASSWORD_HASH_ROUNDS`: bcrypt work factor, default `12` (raise carefully because it increases login CPU time).
-- `WEB_CONCURRENCY`: worker count for `cluster.js` (keep 1 on small plans).
-- `PORT`, `HOST`, `NODE_ENV`, `MONGO_*`, and `STORAGE_DIR`: runtime and deployment knobs.
+### Before deploying
 
-## Deployment (Railway)
-- Install command: `npm install`.
-- Start command: `npm start`.
-- Set `NODE_ENV=production`, `SESSION_SECRET`, `MONGODB_URI`, `ADMIN_*`, and `CLEAR_DB_SECRET`. Railway reads the required Node and npm versions from `package.json`; use the included `.nvmrc` locally. Serve the site through HTTPS only.
-- Add a persistent Railway Volume mounted at `/app/storage` and set `STORAGE_DIR=/app/storage`. The app creates its `data/` and `photos/` folders there; without a persistent volume, uploaded files may be lost on redeploy.
-- Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, and `SMTP_PASS` if the site should email admission notifications.
-- Recommended: `WEB_CONCURRENCY=1` unless you intentionally scale workers; session store already uses MongoDB.
-- Set the Railway health-check path to `/health`. It returns `200` only after MongoDB is connected.
-- Before going live, allow the deployment environment to access the MongoDB cluster and confirm `/health`, `/`, `/result`, and `/admin/login` load over HTTPS.
+1. Create a MongoDB Atlas cluster and database named `kankai_result_db`. Create a database user and allow connections from the hosting server's outbound IP. If the host does not provide a fixed outbound IP, ask NepalCloud for its recommended Atlas network access setup.
+2. Have your domain pointed to the hosting account and enable its free SSL certificate.
+3. In cPanel, create a persistent directory outside `public_html`, for example `/home/CPANEL_USERNAME/kankai-storage`. Ensure the Node app user can write to it.
+4. Copy this project to a directory outside `public_html`, such as `/home/CPANEL_USERNAME/kankai-result-portal`. Do not upload `node_modules`, `.env`, or local log files.
 
-## Notes
-- Default credentials have been removed; all secrets must be provided via env vars.
-- Sessions now persist in MongoDB, so clustered workers stay in sync.
-- Static pages (`index.html`, `about.html`, `gallery.html`, etc.), `styles.css`, `script.js`, and public images live in `frontend/`.
-- Backend-managed JSON data such as `teachers.json` lives in `backend/data/`.
-- Runtime-managed uploads, gallery state, and mirrored media are stored under `storage/` or `STORAGE_DIR` and should stay out of git.
+### Create the Node.js app in cPanel
+
+1. Open **Setup Node.js App** (or the Node.js application tool provided in cPanel).
+2. Create a production application using Node.js **24.x**, set the application root to `kankai-result-portal`, and set the startup file to `backend/app.js`. Attach the app to the domain or subdomain you want to serve.
+3. Add the environment variables from `.env.example` in the cPanel application environment. Use real values, not the example placeholders. Set `STORAGE_DIR` to the full persistent directory path created above.
+4. In the app directory, run the cPanel **Run NPM Install** action (or `npm install --omit=dev` in the app terminal). The start command is `npm start` and starts one process, which is appropriate for shared hosting.
+5. Restart the application from cPanel. The app connects to MongoDB before it starts accepting requests. Check `https://YOUR_DOMAIN/health`; it should return HTTP 200 once the database is connected.
+
+### Required environment variables
+
+Set these in cPanel's app environment; do not commit real secrets:
+
+- `NODE_ENV=production`
+- `MONGODB_URI`: MongoDB Atlas connection string, with URL-encoded special characters in the database password.
+- `MONGODB_DB_NAME=kankai_result_db`
+- `SESSION_SECRET`: unique random secret (at least 32 random bytes).
+- `CLEAR_DB_SECRET`: a different unique random secret; this guards the destructive clear-database action.
+- `ADMIN_USERNAME` and `ADMIN_PASSWORD`: strong initial admin credentials.
+- `STORAGE_DIR`: writable persistent directory outside the public web root. The app stores uploaded photos, gallery state, and mutable JSON data here.
+- `ADMIN_SEED_ENABLED=true` for first startup. After confirming the admin account exists, change to `false` and restart so the bootstrap credentials cannot recreate or reset it.
+- `WEB_CONCURRENCY=1`
+
+SMTP variables (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `ADMISSION_EMAIL_TO`, `ADMIN_PASSWORD_RESET_EMAIL`, and `ADMISSION_EMAIL_FROM`) enable admission notifications and admin password reset email. Without them, the website and results can run, but those email functions will not send. For Gmail, use an app password, not the account password.
+
+### Domain and launch checks
+
+- Ensure HTTPS is active before using the admin portal. Production cookies are marked secure.
+- Visit `/health`, `/`, `/result`, and `/admin/login` over HTTPS.
+- Sign in with the initial admin account, then change `ADMIN_SEED_ENABLED=false` in cPanel and restart.
+- Submit a test upload and verify it remains available after restarting the app; this confirms `STORAGE_DIR` is persistent and writable.
+- Configure Atlas backups and keep an independent copy of MongoDB data and the storage directory. Do not rely only on a hosting provider's general backup statement.
+
+## Local development
+
+1. Copy `.env.example` to `.env` and set MongoDB credentials and local secrets.
+2. Install dependencies with `npm install`.
+3. Run `npm run dev` for development, or `npm run start:single` to start the app directly.
+
+## Other hosting platforms
+
+Use `npm start` as the production start command. The server listens on the `PORT` supplied by the host and binds to `0.0.0.0` by default. Configure all required environment variables, a persistent writable `STORAGE_DIR`, MongoDB network access, and HTTPS. On Railway, mount a volume at `/app/storage` and set `STORAGE_DIR=/app/storage`.
+
+## Project data
+
+- Public pages and images: `frontend/`
+- Express routes, EJS views, and models: `backend/`
+- Runtime uploads and mutable data: `STORAGE_DIR` (must persist across deployments)
+- The `.env` file, secrets, `node_modules`, and runtime storage are excluded from git.

@@ -1,3 +1,4 @@
+// Staged shared browser behavior for public school pages.
 (function () {
   const STORAGE_KEY = "kankai-site-config";
 
@@ -1435,6 +1436,7 @@
           return {
             title,
             message: "",
+            imagePath: "",
             publishedOn: "",
             pinned: false,
             linkLabel: "View Notice",
@@ -1455,6 +1457,7 @@
         return {
           title,
           message: String(item.message || "").trim(),
+          imagePath: String(item.imagePath || "").trim(),
           publishedOn: String(item.publishedOn || "").trim(),
           pinned: Boolean(item.pinned),
           linkLabel: String(item.linkLabel || "").trim() || (linkUrl ? "Read Notice" : ""),
@@ -1528,44 +1531,62 @@
   }
 
   function createNoticeBoardCard(item) {
-    const article = document.createElement("article");
-    article.className = "notice-board-card";
+    if (!item.imagePath) {
+      const article = document.createElement("article");
+      article.className = "notice-board-card notice-board-card-text-only";
+
+      const meta = document.createElement("div");
+      meta.className = "notice-board-card-meta";
+      const dateBadge = document.createElement("span");
+      dateBadge.className = "notice-board-badge";
+      dateBadge.textContent = formatNoticeDate(item.publishedOn) || "School Notice";
+      meta.appendChild(dateBadge);
+      if (item.pinned) {
+        const pinBadge = document.createElement("span");
+        pinBadge.className = "notice-board-badge notice-board-badge-pin";
+        pinBadge.textContent = "Pinned";
+        meta.appendChild(pinBadge);
+      }
+
+      const title = document.createElement("h3");
+      title.textContent = item.title;
+      const message = document.createElement("p");
+      message.className = "notice-board-message";
+      message.textContent = item.message || "Please contact the school office for full details.";
+      article.append(meta, title, message);
+
+      if (item.linkUrl) {
+        const actions = document.createElement("div");
+        actions.className = "notice-board-card-actions";
+        const link = buildNoticeLink(item, "notice-board-card-link");
+        link.textContent = item.linkLabel || "Read Notice";
+        actions.appendChild(link);
+        article.appendChild(actions);
+      }
+      return article;
+    }
+
+    const article = document.createElement("button");
+    article.type = "button";
+    article.className = "notice-board-card notice-board-tile";
+    article.setAttribute("aria-label", `Open notice: ${item.title}`);
     if (item.pinned) {
       article.classList.add("is-pinned");
     }
 
-    const meta = document.createElement("div");
-    meta.className = "notice-board-card-meta";
-
-    const dateBadge = document.createElement("span");
-    dateBadge.className = "notice-board-badge";
-    dateBadge.textContent = formatNoticeDate(item.publishedOn) || "School Notice";
-    meta.appendChild(dateBadge);
-
-    if (item.pinned) {
-      const pinBadge = document.createElement("span");
-      pinBadge.className = "notice-board-badge notice-board-badge-pin";
-      pinBadge.textContent = "Pinned";
-      meta.appendChild(pinBadge);
-    }
-
-    const title = document.createElement("h3");
-    title.textContent = item.title;
-
-    const message = document.createElement("p");
-    message.className = "notice-board-message";
-    message.textContent = item.message || "Please contact the school office for full details.";
-
-    article.append(meta, title, message);
-
-    if (item.linkUrl) {
-      const actions = document.createElement("div");
-      actions.className = "notice-board-card-actions";
-      const link = buildNoticeLink(item, "notice-board-card-link");
-      link.textContent = item.linkLabel || "Read Notice";
-      actions.appendChild(link);
-      article.appendChild(actions);
-    }
+    const image = document.createElement("img");
+    image.className = "notice-board-card-image";
+    image.src = item.imagePath;
+    image.alt = "";
+    image.loading = "lazy";
+    image.decoding = "async";
+    image.addEventListener("error", () => {
+      const fallbackCard = createNoticeBoardCard({ ...item, imagePath: "" });
+      fallbackCard.classList.add("is-visible");
+      article.replaceWith(fallbackCard);
+    }, { once: true });
+    article.classList.add("has-image");
+    article.appendChild(image);
 
     return article;
   }
@@ -1577,6 +1598,67 @@
     const emptyState = document.querySelector("[data-notice-board-empty]");
     const notices = normalizeNoticeItems(noticeItems);
     const searchInput = document.querySelector("[data-notice-search]");
+    const dialog = document.querySelector("[data-notice-detail-dialog]");
+    const dialogImageWrap = dialog && dialog.querySelector("[data-notice-detail-image-wrap]");
+    const dialogImage = dialog && dialog.querySelector("[data-notice-detail-image]");
+    const dialogMeta = dialog && dialog.querySelector("[data-notice-detail-meta]");
+    const dialogTitle = dialog && dialog.querySelector("[data-notice-detail-title]");
+    const dialogMessage = dialog && dialog.querySelector("[data-notice-detail-message]");
+    const dialogActions = dialog && dialog.querySelector("[data-notice-detail-actions]");
+    const dialogClose = dialog && dialog.querySelector("[data-notice-detail-close]");
+
+    function openNotice(item) {
+      if (
+        !(dialog instanceof HTMLDialogElement) ||
+        !(dialogTitle instanceof HTMLElement) ||
+        !(dialogMessage instanceof HTMLElement) ||
+        !(dialogMeta instanceof HTMLElement) ||
+        !(dialogActions instanceof HTMLElement)
+      ) {
+        return;
+      }
+
+      dialogTitle.textContent = item.title;
+      dialogMessage.textContent = item.message || "Please contact the school office for full details.";
+      dialogMeta.textContent = [
+        formatNoticeDate(item.publishedOn) || "School Notice",
+        item.pinned ? "Pinned" : ""
+      ].filter(Boolean).join(" · ");
+
+      dialogActions.innerHTML = "";
+      if (item.linkUrl) {
+        const link = buildNoticeLink(item, "notice-board-card-link");
+        link.textContent = item.linkLabel || "Read Notice";
+        dialogActions.appendChild(link);
+      }
+
+      if (dialogImage instanceof HTMLImageElement && dialogImageWrap instanceof HTMLElement && item.imagePath) {
+        dialogImageWrap.hidden = false;
+        dialogImage.src = item.imagePath;
+        dialogImage.alt = item.title;
+        dialogImage.onerror = () => {
+          dialogImageWrap.hidden = true;
+          dialogImage.removeAttribute("src");
+        };
+      } else if (dialogImage instanceof HTMLImageElement && dialogImageWrap instanceof HTMLElement) {
+        dialogImageWrap.hidden = true;
+        dialogImage.removeAttribute("src");
+      }
+
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    }
+
+    if (dialog instanceof HTMLDialogElement && !dialog.dataset.noticeDialogReady) {
+      dialog.dataset.noticeDialogReady = "true";
+      if (dialogClose instanceof HTMLButtonElement) {
+        dialogClose.addEventListener("click", () => dialog.close());
+      }
+      dialog.addEventListener("click", (event) => {
+        if (event.target === dialog) dialog.close();
+      });
+    }
 
     function render(query = "") {
       const normalizedQuery = String(query).trim().toLowerCase();
@@ -1587,6 +1669,9 @@
       if (emptyState) emptyState.hidden = Boolean(filteredNotices.length);
       filteredNotices.forEach((item, index) => {
         const card = createNoticeBoardCard(item);
+        if (card instanceof HTMLButtonElement) {
+          card.addEventListener("click", () => openNotice(item));
+        }
         card.style.setProperty("--notice-stagger", `${index * 72}ms`);
         grid.appendChild(card);
         window.requestAnimationFrame(() => card.classList.add("is-visible"));
@@ -5648,10 +5733,32 @@
         .filter((teacher) => teacher.section === "management")
         .sort((left, right) => getManagementCommitteeOrder(left) - getManagementCommitteeOrder(right));
       const admin = teachersWithDept
-        .filter((teacher) => teacher.section === "administrative")
-        .sort((left, right) => getAdministrativeStaffOrder(left) - getAdministrativeStaffOrder(right));
+        .filter((teacher) =>
+          teacher.section === "administrative" ||
+          (Array.isArray(teacher.additionalSections) && teacher.additionalSections.includes("administrative"))
+        )
+        .sort((left, right) => {
+          const leftOrder = Number(
+            left.section === "administrative" ? left.departmentOrder : left.administrativeOrder
+          );
+          const rightOrder = Number(
+            right.section === "administrative" ? right.departmentOrder : right.administrativeOrder
+          );
+          const leftHasOrder = Number.isFinite(leftOrder) && leftOrder > 0;
+          const rightHasOrder = Number.isFinite(rightOrder) && rightOrder > 0;
+
+          if (leftHasOrder && rightHasOrder && leftOrder !== rightOrder) {
+            return leftOrder - rightOrder;
+          }
+          if (leftHasOrder !== rightHasOrder) {
+            return leftHasOrder ? -1 : 1;
+          }
+          return getAdministrativeStaffOrder(left) - getAdministrativeStaffOrder(right);
+        });
       const faculty = teachersWithDept.filter(
-        (teacher) => teacher.section === "faculty" || (teacher.section === "administrative" && teacher.academicDepartment)
+        (teacher) =>
+          teacher.section === "faculty" ||
+          (teacher.section === "administrative" && teacher.academicDepartment)
       );
 
       const groups = new Map();
@@ -5694,8 +5801,16 @@
       let firstFaculty = true;
       groups.forEach((items, department) => {
         items.sort((left, right) => {
-          const leftOrder = Number(left.departmentOrder);
-          const rightOrder = Number(right.departmentOrder);
+          const leftOrder = Number(
+            left.section === "administrative" && left.facultyOrder
+              ? left.facultyOrder
+              : left.departmentOrder
+          );
+          const rightOrder = Number(
+            right.section === "administrative" && right.facultyOrder
+              ? right.facultyOrder
+              : right.departmentOrder
+          );
           const leftHasOrder = Number.isFinite(leftOrder) && leftOrder > 0;
           const rightHasOrder = Number.isFinite(rightOrder) && rightOrder > 0;
           if (leftHasOrder && rightHasOrder && leftOrder !== rightOrder) return leftOrder - rightOrder;

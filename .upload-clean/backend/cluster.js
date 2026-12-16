@@ -1,3 +1,4 @@
+// Staged optional clustered server launcher controlled by WEB_CONCURRENCY.
 const cluster = require('cluster');
 const os = require('os');
 

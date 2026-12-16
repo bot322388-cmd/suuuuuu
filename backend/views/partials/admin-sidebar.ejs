@@ -1,3 +1,4 @@
+<%# Reusable admin sidebar navigation and session controls. %>
 <aside class="sidebar glass-card admin-sidebar-premium" data-admin-session-guard
   data-admin-idle-timeout="<%= adminIdleTimeoutMs %>" data-admin-session-status-url="<%= adminSessionStatusUrl %>"
   data-admin-lock-url="<%= adminLockUrl %>" data-admin-csrf-token="<%= csrfToken %>">
@@ -21,8 +22,11 @@
     <a href="/admin/principal" class="<%= activePage === 'principal' ? 'active' : '' %>">Principal</a>
     <a href="/admin/teachers" class="<%= activePage === 'teachers' ? 'active' : '' %>">Teachers</a>
     <a href="/admin/gallery" class="<%= activePage === 'gallery' ? 'active' : '' %>">Gallery</a>
-    <a href="/admin/add-result" class="<%= activePage === 'add-result' ? 'active' : '' %>">Add Result</a>
+    <a href="/admin/students" class="<%= activePage === 'students' ? 'active' : '' %>">Students &amp; Import</a>
+    <a href="/admin/marks" class="<%= activePage === 'marks' ? 'active' : '' %>">Marks Management</a>
+    <a href="/admin/marksheets" class="<%= activePage === 'marksheets' ? 'active' : '' %>">Marksheet</a>
     <a href="/admin/view-results" class="<%= activePage === 'view-results' ? 'active' : '' %>">View Results</a>
+    <a href="/admin/admissions" class="<%= activePage === 'admissions' ? 'active' : '' %>">Admissions</a>
     <a href="/admin/clear-db" class="<%= activePage === 'clear-db' ? 'active danger-link' : 'danger-link' %>">Clear
       Database</a>
     <p class="admin-nav-label admin-nav-label-system">System</p>

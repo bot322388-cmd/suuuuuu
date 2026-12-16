@@ -1,3 +1,4 @@
+// Staged JavaScript module for GalleryMedia.
 const mongoose = require('mongoose');
 
 const GalleryMediaSchema = new mongoose.Schema(

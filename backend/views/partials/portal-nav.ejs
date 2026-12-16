@@ -1,6 +1,10 @@
+<%# Reusable public portal navigation shared across result pages. %>
 <div class="topbar no-print">
   <div class="container topbar-inner">
-    <div class="topbar-left">Email : kankaima75@gmail.com | Ph: 027-412005</div>
+    <div class="topbar-left">
+      <a class="topbar-contact-chip" data-school-info="email" data-school-prefix="Email : " href="mailto:kankaima75@gmail.com">Email : kankaima75@gmail.com</a>
+      <a class="topbar-contact-chip" data-school-info="schoolPhone" data-school-prefix="Ph: " href="tel:027412005">Ph: 027-412005</a>
+    </div>
     <div class="topbar-social">
       <a href="https://www.facebook.com/kankaimavi" target="_blank" rel="noopener noreferrer">Facebook</a>
 
@@ -11,6 +15,11 @@
 
 <header class="header no-print">
   <div class="container nav">
+    <button class="apple-mobile-toggle" id="appleMobileToggle" type="button" aria-label="Open navigation menu"
+      aria-expanded="false" aria-controls="primary-nav">
+      <span></span>
+      <span></span>
+    </button>
     <a class="brand" href="/">
       <img class="brand-mark" src="/photos/logo-round.png" alt="Kankai Secondary School logo" />
       <span class="brand-text">Kankai Secondary School</span>
@@ -41,7 +50,7 @@
         </div>
       </div>
       <div class="nav-item has-dropdown">
-        <a class="nav-dropdown-toggle" href="#" data-dropdown-trigger="facilities" aria-haspopup="true"
+        <a class="nav-dropdown-toggle" href="/facilities" data-dropdown-trigger="facilities" aria-haspopup="true"
           aria-expanded="false">
           Facilities <span class="nav-caret" aria-hidden="true">&#9662;</span>
         </a>
@@ -62,11 +71,5 @@
           <a href="/admissions" class="<%= currentPath === '/admissions' ? 'active' : '' %>">Admission</a>
           <a href="/contact" class="<%= currentPath === '/contact' ? 'active' : '' %>">Contact</a>
     </nav>
-    <button class="apple-mobile-toggle" id="appleMobileToggle" type="button" aria-label="Open navigation menu"
-      aria-expanded="false" aria-controls="primary-nav">
-      <span></span>
-      <span></span>
-      <span></span>
-    </button>
   </div>
 </header>

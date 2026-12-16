@@ -1,3 +1,4 @@
+<!-- Admission information and inquiry page. -->
 <!DOCTYPE html>
 <html lang="en">
 
@@ -5,19 +6,22 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Admissions | Kankai Secondary School</title>
+  <meta name="description" content="Apply to Kankai Secondary School, Danabari, Ilam. Find admission steps, required documents, grade options, and help desk contact details." />
+  <meta property="og:title" content="Admissions | Kankai Secondary School" />
+  <meta property="og:description" content="Admission information and application help for Kankai Secondary School in Danabari, Ilam." />
   <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20260227a" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" href="styles.css?v=20260406smooth1" as="style" />
+  <link rel="preload" href="styles.css?v=20261113polish1" as="style" />
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20260406smooth1" />
+  <link rel="stylesheet" href="styles.css?v=20261113polish1" />
 </head>
 
 <body class="home-page admission-page">
   <div class="topbar">
     <div class="container topbar-inner">
-      <div class="topbar-left">Email : kankaima75@gmail.com | Ph: 027-412005</div>
+      <div class="topbar-left"><a data-school-info="email" data-school-prefix="Email: " href="mailto:kankaima75@gmail.com">Email: kankaima75@gmail.com</a> | <a data-school-info="schoolPhone" data-school-prefix="Ph: " href="tel:027412005">Ph: 027-412005</a></div>
       <div class="topbar-social">
         <a href="https://www.facebook.com/kankaimavi" target="_blank" rel="noopener noreferrer">Facebook</a>
 
@@ -90,6 +94,7 @@
           </div>
           <div class="admx-tags">
             <span>ECD to Grade 10</span>
+            <span data-school-info="admissionSession" data-school-prefix="Admission session: "></span>
             <span>Computer Engineering</span>
             <span>Practical Learning</span>
             <span>Admission Support</span>
@@ -112,7 +117,7 @@
           <p class="admx-form-note">Please fill in the details below and attach the student's latest grade sheet and a
             passport-size photo.</p>
           <div class="form-grid">
-            <label>Student Name<input name="studentName" required /></label>
+            <label>Student Name<input name="studentName" autocomplete="name" required /></label>
             <label>Applying Grade<select name="applyingGrade" required>
                 <option value="">Select Grade</option>
                 <option>ECD</option>
@@ -129,10 +134,10 @@
               </select></label>
             <label>Date of Birth<input name="dateOfBirth" type="date" required /></label>
             <label>Previous School<input name="previousSchool" /></label>
-            <label>Parent/Guardian Name<input name="parentName" required /></label>
-            <label>Phone Number<input name="phoneNumber" required /></label>
-            <label>Email<input name="email" type="email" required /></label>
-            <label>Address<input name="address" required /></label>
+            <label>Parent/Guardian Name<input name="parentName" autocomplete="name" required /></label>
+            <label>Phone Number<input name="phoneNumber" type="tel" autocomplete="tel" required /></label>
+            <label>Email<input name="email" type="email" autocomplete="email" required /></label>
+            <label>Address<input name="address" autocomplete="street-address" required /></label>
             <label>Latest Grade Sheet<input name="latestGradeSheet" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"
                 required /></label>
             <label>Student Photo<input name="studentPhoto" type="file" accept=".jpg,.jpeg,.png,.webp"
@@ -154,14 +159,14 @@
             </ul>
           </div>
           <div class="admx-contact-list">
-            <p><span>Principal Phone</span><a href="tel:9843713487">9843713487</a></p>
-            <p><span>School Phone</span><a href="tel:027412005">027-412005</a></p>
-            <p><span>Email</span><a href="mailto:kankaima75@gmail.com">kankaima75@gmail.com</a></p>
-            <p><span>Location</span>Mai Nagarpalika-4, Danabari, Sitali, Ilam</p>
-            <p><span>Hours</span>Monday-Friday, 10:00 AM-4:00 PM</p>
+            <p><span>Principal Phone</span><a data-school-info="principalPhone" href="tel:9843713487">9843713487</a></p>
+            <p><span>School Phone</span><a data-school-info="schoolPhone" href="tel:027412005">027-412005</a></p>
+            <p><span>Email</span><a data-school-info="email" href="mailto:kankaima75@gmail.com">kankaima75@gmail.com</a></p>
+            <p><span>Location</span><a data-school-info="address" data-school-suffix=" - Get directions" href="https://www.google.com/maps/dir/?api=1&amp;destination=26.7625485%2C87.8861298" target="_blank" rel="noopener noreferrer">Mai Nagarpalika-2, Danabari, Sitali, Ilam - Get directions</a></p>
+            <p><span>Hours</span><span data-school-info="officeHours">Sunday to Friday, 10:00 AM-4:00 PM</span></p>
           </div>
-          <a href="tel:027412005" class="btn btn-accent admx-call-btn">Call Now</a>
-          <a href="mailto:kankaima75@gmail.com" class="btn btn-secondary admx-mail-btn">Email Admission Desk</a>
+          <a data-school-href="schoolPhone" href="tel:027412005" class="btn btn-accent admx-call-btn">Call Now</a>
+          <a data-school-href="email" href="mailto:kankaima75@gmail.com" class="btn btn-secondary admx-mail-btn">Email Admission Desk</a>
         </aside>
       </div>
     </section>
@@ -174,18 +179,18 @@
       </div>
       <div>
         <h3>Address</h3>
-        <p>Mai Nagarpalika-4, Danabari, Sitali, Ilam</p>
+        <p data-school-info="address">Mai Nagarpalika-2, Danabari, Sitali, Ilam</p>
       </div>
       <div>
         <h3>Contact</h3>
-        <p>027-412005</p>
-        <p>Principal: 9843713487</p>
-        <p>kankaima75@gmail.com</p>
+        <p data-school-info="schoolPhone">027-412005</p>
+        <p>Principal: <span data-school-info="principalPhone">9843713487</span></p>
+        <p data-school-info="email">kankaima75@gmail.com</p>
       </div>
     </div>
     <div class="container footer-inner">
       <div class="footer-contact-strip">
-        <span>Email : kankaima75@gmail.com | Ph: 027-412005</span>
+        <span><a data-school-info="email" data-school-prefix="Email: " href="mailto:kankaima75@gmail.com">Email: kankaima75@gmail.com</a> | <a data-school-info="schoolPhone" data-school-prefix="Ph: " href="tel:027412005">Ph: 027-412005</a></span>
       </div>
       <div class="footer-social-strip">
         <a href="https://www.facebook.com/kankaimavi" target="_blank" rel="noopener noreferrer"

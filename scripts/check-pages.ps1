@@ -1,3 +1,4 @@
+# Manual HTTP availability check for the main public and admin pages.
 $routes = @(
   '/',
   '/about',

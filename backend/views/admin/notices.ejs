@@ -1,3 +1,4 @@
+<%# EJS template for school notice management. %>
 <%
   const totalNotices = notices.length;
   const activeNotices = notices.filter((notice) => notice && notice.active).length;
@@ -16,11 +17,13 @@
 <!DOCTYPE html>
 <html lang="en">
   <head>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title><%= title %></title>
     <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20260227a" />
-    <link rel="stylesheet" href="/css/style.css?v=20261001notices2" />
+    <link rel="stylesheet" href="/css/style.css?v=responsive20261209a" />
   </head>
   <body class="admin-single-tab-ready">
     <main class="admin-layout fade-in">
@@ -76,7 +79,7 @@
             <span class="popup-settings-chip"><%= editingNotice ? 'Editing Live Notice' : 'Publish Ready' %></span>
           </div>
 
-          <form action="/admin/notices" method="POST" class="popup-settings-form" data-loading="true">
+          <form action="/admin/notices" method="POST" enctype="multipart/form-data" class="popup-settings-form" data-loading="true">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
             <input type="hidden" name="id" value="<%= editingNotice ? editingNotice._id : '' %>" />
 
@@ -120,6 +123,21 @@
                     required
                   />
                 </label>
+
+                <label>
+                  Notice Picture (required for new notices, max 8 MB)
+                  <input type="file" name="image" accept="image/jpeg,image/png,image/webp,image/gif" <%= editingNotice ? '' : 'required' %> />
+                </label>
+
+                <% if (editingNotice && editingNotice.imagePath) { %>
+                <div class="notice-admin-image-preview">
+                  <img src="<%= editingNotice.imagePath %>" alt="Current notice image" />
+                  <label class="switch-toggle">
+                    <input type="checkbox" name="removeImage" />
+                    <span>Remove current picture</span>
+                  </label>
+                </div>
+                <% } %>
               </article>
 
               <article class="popup-control-item glass-soft notice-form-side-card">
@@ -229,6 +247,34 @@
           </form>
         </section>
 
+        <section class="glass-card popup-settings-section">
+          <div class="popup-settings-head">
+            <div>
+              <p class="popup-settings-kicker">School Details</p>
+              <h3>Contact & Admission Information</h3>
+              <p class="popup-settings-subtitle">Update the contact details and current admission session shown on public pages.</p>
+            </div>
+            <span class="popup-settings-chip">Public Information</span>
+          </div>
+          <form action="/admin/notices/school-info" method="POST" class="popup-settings-form school-info-form" data-loading="true">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <% const schoolInfo = popupSettings?.schoolInfo || {}; %>
+            <div class="latest-updates-admin-grid">
+              <article class="popup-control-item glass-soft">
+                <label>Current Admission Session<input name="admissionSession" value="<%= schoolInfo.admissionSession || '' %>" placeholder="e.g. 2083 B.S. / 2026–27" /></label>
+                <label>School Address<input name="address" value="<%= schoolInfo.address || '' %>" required /></label>
+                <label>Office Hours<input name="officeHours" value="<%= schoolInfo.officeHours || '' %>" required /></label>
+              </article>
+              <article class="popup-control-item glass-soft">
+                <label>School Phone<input name="schoolPhone" type="tel" value="<%= schoolInfo.schoolPhone || '' %>" required /></label>
+                <label>Principal Phone<input name="principalPhone" type="tel" value="<%= schoolInfo.principalPhone || '' %>" required /></label>
+                <label>Public Email<input name="email" type="email" value="<%= schoolInfo.email || '' %>" required /></label>
+              </article>
+            </div>
+            <div class="popup-control-actions"><button type="submit" class="btn-primary">Save School Information</button></div>
+          </form>
+        </section>
+
         <section class="glass-card premium-table-card">
           <div class="managed-table-head">
             <div>
@@ -321,8 +367,28 @@
       </section>
     </main>
 
-    <script src="/js/script.js?v=20260409adminux1"></script>
+    <script>
+      (() => {
+        const input = document.querySelector('input[name="image"]');
+        if (!(input instanceof HTMLInputElement)) return;
+        const feedback = document.createElement('p');
+        feedback.className = 'notice-upload-feedback';
+        feedback.setAttribute('aria-live', 'polite');
+        input.insertAdjacentElement('afterend', feedback);
+        input.addEventListener('change', () => {
+          const file = input.files && input.files[0];
+          if (!file) return;
+          if (!file.type.startsWith('image/') || file.size > 8 * 1024 * 1024) {
+            feedback.textContent = 'Choose a JPG, PNG, WEBP, or GIF image smaller than 8 MB.';
+            feedback.classList.add('is-error');
+            input.value = '';
+            return;
+          }
+          feedback.classList.remove('is-error');
+          feedback.textContent = `${file.name} selected — this image will appear in the public notice viewer.`;
+        });
+      })();
+    </script>
+    <script src="/js/script.js?v=admin-popup20261202c"></script>
   </body>
 </html>
-
-

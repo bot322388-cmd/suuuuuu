@@ -1,3 +1,4 @@
+# Staged PowerShell utility: optimize images.
 param(
   [string]$Root = "frontend/photos",
   [int]$MaxLongEdge = 1600,

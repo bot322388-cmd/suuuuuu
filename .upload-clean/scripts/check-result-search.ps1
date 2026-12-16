@@ -1,3 +1,4 @@
+# Staged PowerShell utility: check result search.
 param(
   [string]$SymbolNumber = 'KKS-TEST-000'
 )

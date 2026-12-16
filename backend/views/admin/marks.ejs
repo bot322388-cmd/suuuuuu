@@ -1,0 +1,40 @@
+<%# EJS template for student marks entry form. %>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20261202b" />
+  <meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title><%= title %></title><link rel="stylesheet" href="/css/style.css?v=responsive20261209a" />
+</head>
+<body class="admin-single-tab-ready">
+  <main class="admin-layout fade-in"><%- include('../partials/admin-sidebar', { activePage: 'marks' }) %>
+    <section class="admin-content kmark-page" data-marks-app data-csrf="<%= csrfToken %>">
+      <header class="admin-page-head glass-card kmark-hero"><div><p class="kmark-kicker">Academic workspace</p><h1>Marks Management</h1><p class="admin-page-subtitle">Review subject progress and enter marks for the registered student roster.</p></div><a class="btn-primary" href="/admin/students">Manage Students</a></header>
+      <div class="kmark-notice" data-message role="status" aria-live="polite">Select an academic year, exam, class, section, and subject to load the marks sheet.</div>
+      <section class="glass-card kmark-selectors" aria-label="Marks selection">
+        <label>Academic year<input type="text" data-year value="<%= new Date().getFullYear() %>" inputmode="numeric" maxlength="12" /></label>
+        <label>Examination<select data-exam disabled aria-label="Examination"><option value="">Loading examinations…</option></select></label>
+        <label>Class<select data-class disabled aria-label="Class"><option value="">Loading classes…</option></select></label>
+        <label>Section<select data-section disabled aria-label="Section"><option value="">Select class first</option></select></label>
+        <label>Subject<select data-subject disabled aria-label="Subject"><option value="">Select section first</option></select></label>
+        <label>Credit hours<input type="number" data-credit min="0" max="10" step="0.5" value="4" inputmode="decimal" aria-label="Credit hours for selected subject" /></label>
+      </section>
+      <section class="kmark-stats" aria-label="Entry progress">
+        <article class="glass-card kmark-stat"><span>Students</span><strong data-total>—</strong></article>
+        <article class="glass-card kmark-stat"><span>Marks entered</span><strong data-entered>—</strong></article>
+        <article class="glass-card kmark-stat"><span>Completion</span><strong data-completion>—</strong></article>
+        <article class="glass-card kmark-stat"><span>Last updated by</span><strong data-teacher>—</strong></article>
+      </section>
+      <section class="glass-card kmark-overview" data-overview hidden><div class="kmark-table-head"><div><h2>Subject completion overview</h2><p data-overview-caption>Tracking saved and legacy marks for all classes and sections.</p></div><div class="kmark-ring" data-ring><strong data-ring-value>0%</strong><span>overall</span></div></div><div class="kmark-overview-cards"><span>Total students <b data-overview-students>0</b></span><span>Subjects <b data-overview-subjects>0</b></span><span>Completed <b data-overview-completed>0</b></span><span>Pending <b data-overview-pending>0</b></span><span>Incomplete <b data-overview-incomplete>0</b></span></div><div class="table-wrap"><table class="kmark-table"><thead><tr><th>Class</th><th>Section</th><th>Subject</th><th>Marks entered</th><th>Completion</th><th>Status</th></tr></thead><tbody data-overview-rows></tbody></table></div></section>
+      <section class="glass-card kmark-table-card">
+        <div class="kmark-table-head"><div><h2>Student marks</h2><p data-table-meta>Choose all filters to load this section.</p></div><div class="kmark-table-actions"><input type="search" placeholder="Search student or symbol…" aria-label="Search students" data-search disabled /><button type="button" class="btn-primary" data-save disabled>Save marks</button></div></div>
+        <div class="table-wrap kmark-scroll"><table class="kmark-table"><thead><tr><th>Roll</th><th>Symbol number</th><th>Student name</th><th>Theory</th><th>Practical</th><th>Total</th><th>Status</th></tr></thead><tbody data-rows><tr><td colspan="7" class="kmark-empty">Select the required filters to see students.</td></tr></tbody></table></div>
+      </section>
+      <dialog class="kmark-dialog" data-confirm><form method="dialog"><span class="kmark-dialog-icon">!</span><h2 data-dialog-title>Marks already entered</h2><p data-dialog-copy>Existing marks were found for this selection.</p><div class="kmark-dialog-meta" data-dialog-meta></div><div class="kmark-dialog-actions"><button value="cancel" class="btn-ghost">Cancel</button><button value="view" class="btn-ghost">View existing marks</button><button value="confirm" class="btn-primary">Edit marks</button></div></form></dialog>
+      <dialog class="kmark-dialog kmark-roster-dialog" data-roster-required><form method="dialog"><span class="kmark-dialog-icon">!</span><p class="kmark-kicker">Student roster required</p><h2>Enter student details first</h2><p data-roster-copy>Add students to the class and section before selecting an examination or entering marks.</p><div class="kmark-dialog-actions"><button value="close" class="btn-ghost">Close</button><a class="btn-primary" href="/admin/students">Manage students</a></div></form></dialog>
+    </section>
+  </main>
+  <script src="/js/marks.js?v=marks20261209b"></script><script src="/js/script.js?v=admin-popup20261202c"></script>
+</body></html>

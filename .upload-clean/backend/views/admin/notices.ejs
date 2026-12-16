@@ -1,3 +1,4 @@
+<%# Staged EJS template for notices. %>
 <%
   const totalNotices = notices.length;
   const activeNotices = notices.filter((notice) => notice && notice.active).length;
@@ -16,11 +17,13 @@
 <!DOCTYPE html>
 <html lang="en">
   <head>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title><%= title %></title>
     <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20260227a" />
-    <link rel="stylesheet" href="/css/style.css?v=20261001notices2" />
+    <link rel="stylesheet" href="/css/style.css?v=20261029noticeimage1" />
   </head>
   <body class="admin-single-tab-ready">
     <main class="admin-layout fade-in">
@@ -76,7 +79,7 @@
             <span class="popup-settings-chip"><%= editingNotice ? 'Editing Live Notice' : 'Publish Ready' %></span>
           </div>
 
-          <form action="/admin/notices" method="POST" class="popup-settings-form" data-loading="true">
+          <form action="/admin/notices" method="POST" enctype="multipart/form-data" class="popup-settings-form" data-loading="true">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
             <input type="hidden" name="id" value="<%= editingNotice ? editingNotice._id : '' %>" />
 
@@ -120,6 +123,21 @@
                     required
                   />
                 </label>
+
+                <label>
+                  Notice Picture (optional, max 8 MB)
+                  <input type="file" name="image" accept="image/jpeg,image/png,image/webp,image/gif" />
+                </label>
+
+                <% if (editingNotice && editingNotice.imagePath) { %>
+                <div class="notice-admin-image-preview">
+                  <img src="<%= editingNotice.imagePath %>" alt="Current notice image" />
+                  <label class="switch-toggle">
+                    <input type="checkbox" name="removeImage" />
+                    <span>Remove current picture</span>
+                  </label>
+                </div>
+                <% } %>
               </article>
 
               <article class="popup-control-item glass-soft notice-form-side-card">
@@ -321,8 +339,6 @@
       </section>
     </main>
 
-    <script src="/js/script.js?v=20260409adminux1"></script>
+    <script src="/js/script.js?v=20261029noticeimage1"></script>
   </body>
 </html>
-
-

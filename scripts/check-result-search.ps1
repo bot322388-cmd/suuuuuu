@@ -1,3 +1,4 @@
+# Manual HTTP smoke check for the public result search response.
 param(
   [string]$SymbolNumber = 'KKS-TEST-000'
 )

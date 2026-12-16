@@ -1,3 +1,4 @@
+// Staged JavaScript module for sw.
 const APP_SHELL_VERSION = "20260410-hybrid27";
 const STATIC_CACHE = `kankai-static-${APP_SHELL_VERSION}`;
 const PAGE_CACHE = `kankai-pages-${APP_SHELL_VERSION}`;

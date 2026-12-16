@@ -1,14 +1,17 @@
+<%# EJS template for principal profile and message management. %>
 <!DOCTYPE html>
 <html lang="en">
 
 <head>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>
         <%= title %>
     </title>
     <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20260227a" />
-    <link rel="stylesheet" href="/css/style.css?v=20261003principal2" />
+    <link rel="stylesheet" href="/css/style.css?v=responsive20261209a" />
 </head>
 
 <body class="admin-single-tab-ready">
@@ -39,12 +42,6 @@
                     </div>
                 </header>
 
-                <nav class="principal-editor-nav" aria-label="Principal message sections">
-                    <a href="#principal-home"><span>01</span> Homepage message</a>
-                    <a href="#principal-intro"><span>02</span> Introduction and quote</a>
-                    <a href="#principal-full-message"><span>03</span> Full message</a>
-                </nav>
-
                 <% if (message) { %>
                     <div class="alert alert-success">
                         <%= message %>
@@ -55,6 +52,14 @@
                                 <%= error %>
                             </div>
                             <% } %>
+
+                                <div class="principal-editor-workspace">
+                                    <nav class="principal-editor-nav" aria-label="Principal message sections">
+                                        <p class="principal-nav-label">MESSAGE SECTIONS</p>
+                                        <a href="#principal-home"><span>01</span><strong>Homepage message</strong><small>Homepage</small></a>
+                                        <a href="#principal-intro"><span>02</span><strong>Introduction and quote</strong><small>Principal page</small></a>
+                                        <a href="#principal-full-message"><span>03</span><strong>Full message</strong><small>Principal page</small></a>
+                                    </nav>
 
                                 <form action="/admin/principal" method="POST"
                                     class="popup-settings-form principal-editor-form" data-loading="true">
@@ -166,8 +171,10 @@
                                         <button type="submit" class="btn-primary">Save changes</button>
                                     </div>
                                 </form>
+                                </div>
             </section>
     </main>
+    <script src="/js/script.js?v=admin-popup20261202c"></script>
 </body>
 
 </html>

@@ -1,11 +1,15 @@
+<%# EJS template that displays a student result and grade sheet. %>
 <!DOCTYPE html>
 <html lang="en">
   <head>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title><%= title %></title>
     <link rel="icon" type="image/png" href="/photos/logo-round.png?v=20260227a" />
-    <link rel="stylesheet" href="/css/style.css?v=20260508classicmarksheet1" />
+    <link rel="stylesheet" href="/css/style.css?v=responsive20261209a" />
+    <link rel="stylesheet" href="/css/result-home-nav.css?v=20261109navreference17" />
   </head>
   <body class="result-view-page">
     <%- include('partials/portal-nav', { resultPortalEnabled: resultPortal?.enabled !== false }) %>
@@ -44,7 +48,7 @@
           if (score >= 50) return { grade: 'C+', gpa: 2.4 };
           if (score >= 40) return { grade: 'C', gpa: 2.0 };
           if (score >= 35) return { grade: 'D', gpa: 1.6 };
-          return { grade: 'F', gpa: 0.0 };
+          return { grade: 'NG', gpa: 0.0 };
         }
 
         function formatGradePoint(value) {
@@ -53,6 +57,12 @@
         }
 
         function getComponentBand(subject = {}, rawKey, maxKey) {
+          const isTheory = rawKey === 'th';
+          const savedGrade = isTheory ? subject.theoryGrade : subject.practicalGrade;
+          const savedGradePoint = Number(isTheory ? subject.theoryGradePoint : subject.practicalGradePoint);
+          if (savedGrade && Number.isFinite(savedGradePoint)) {
+            return { grade: savedGrade, gpa: savedGradePoint.toFixed(1) };
+          }
           const rawValue = Number(subject[rawKey]);
           const maxValue = Number(subject[maxKey]);
           if (!Number.isFinite(rawValue) || !Number.isFinite(maxValue) || maxValue <= 0) {
@@ -60,6 +70,7 @@
           }
 
           const normalizedScore = (rawValue / maxValue) * 100;
+          if (normalizedScore < (isTheory ? 35 : 40)) return { grade: 'NG', gpa: '0.0' };
           const band = toGradeBand(normalizedScore);
           return { grade: band.grade, gpa: band.gpa.toFixed(1) };
         }
@@ -68,6 +79,11 @@
           const subjectGradeValue = String(subject.finalGrade || subject.grade || '').trim().toUpperCase();
           if (failingGradeValues.has(subjectGradeValue)) return 'NG';
           return formatGradePoint(subject.gradePoint ?? subject.gpa);
+        }
+
+        function getSubjectFinalGrade(subject = {}) {
+          const subjectGradeValue = String(subject.finalGrade || subject.grade || '').trim().toUpperCase();
+          return failingGradeValues.has(subjectGradeValue) ? 'NG' : (subject.finalGrade || subject.grade || '-');
         }
 
         function getSubjectRemark(subject = {}) {
@@ -84,124 +100,48 @@
             <div class="marksheet-brand-copy classic-marksheet-brand-copy">
               <h1>SHREE KANKAI MADHYAMIK BIDHYALAYA</h1>
               <p class="classic-school-address">Mai Municipality, Danabari, Ilam</p>
-              <div class="classic-sheet-meta">
-                <span>Estd.: 2017</span>
-                <span>EMIS CODE: 030070014</span>
-              </div>
+              <div class="classic-sheet-meta"><span>Estd.: 2017</span><span>EMIS CODE: 030070014</span></div>
               <h2>GRADE SHEET</h2>
               <p class="classic-exam-line"><%= result.examType %> Examination of <%= result.class %></p>
             </div>
           </div>
         </header>
-
         <section class="classic-student-block">
           <div class="classic-student-grid">
-            <div class="classic-student-line">
-              <span>Student Name</span>
-              <strong><%= result.studentName %></strong>
-            </div>
-            <div class="classic-student-line">
-              <span>Class</span>
-              <strong><%= result.class %><%= result.section ? (' ' + result.section) : '' %></strong>
-            </div>
-            <div class="classic-student-line">
-              <span>Date of Birth</span>
-              <strong><%= result.dateOfBirth || '-' %></strong>
-            </div>
-            <div class="classic-student-line">
-              <span>Symbol No.</span>
-              <strong><%= result.symbolNumber %></strong>
-            </div>
+            <div class="classic-student-line"><span>Student Name</span><strong><%= result.studentName %></strong></div>
+            <div class="classic-student-line"><span>Class</span><strong><%= result.class %><%= result.section ? (' ' + result.section) : '' %></strong></div>
+            <div class="classic-student-line"><span>Date of Birth</span><strong><%= result.dateOfBirth || '-' %></strong></div>
+            <div class="classic-student-line"><span>Symbol No.</span><strong><%= result.symbolNumber %></strong></div>
           </div>
         </section>
-
         <div class="table-wrap result-table-wrap classic-table-wrap">
           <table class="result-table-premium classic-marksheet-table">
-            <thead>
-              <tr>
-                <th rowspan="2">S.N.</th>
-                <th rowspan="2">Subjects</th>
-                <th rowspan="2">Credit Hour</th>
-                <th colspan="2">Internal (IN)</th>
-                <th colspan="2">External (TH)</th>
-                <th rowspan="2">Final Grade</th>
-                <th rowspan="2">Grade Point</th>
-                <th rowspan="2">Remarks</th>
-              </tr>
-              <tr>
-                <th>GP</th>
-                <th>Grade</th>
-                <th>GP</th>
-                <th>Grade</th>
-              </tr>
-            </thead>
+            <thead><tr><th rowspan="2">S.N.</th><th rowspan="2">Subjects</th><th rowspan="2">Credit Hour</th><th colspan="2">Internal (IN)</th><th colspan="2">External (TH)</th><th rowspan="2">Final Grade</th><th rowspan="2">Grade Point</th><th rowspan="2">Remarks</th></tr>
+              <tr><th>GP</th><th>Grade</th><th>GP</th><th>Grade</th></tr></thead>
             <tbody>
               <% result.subjects.forEach((subject, index) => {
                 const internalBand = getComponentBand(subject, 'pr', 'practicalMax');
                 const externalBand = getComponentBand(subject, 'th', 'theoryMax');
-              %>
-              <tr>
-                <td><%= index + 1 %></td>
-                <td><%= subject.name %></td>
-                <td><%= subject.credit %></td>
-                <td><%= internalBand.gpa %></td>
-                <td><%= internalBand.grade %></td>
-                <td><%= externalBand.gpa %></td>
-                <td><%= externalBand.grade %></td>
-                <td><strong><%= subject.finalGrade || subject.grade %></strong></td>
-                <td><%= getFinalGradePoint(subject) %></td>
-                <td><%= getSubjectRemark(subject) %></td>
-              </tr>
-              <% }) %>
+              %><tr><td><%= index + 1 %></td><td><%= subject.name %></td><td><%= subject.credit %></td><td><%= internalBand.gpa %></td><td><%= internalBand.grade %></td><td><%= externalBand.gpa %></td><td><%= externalBand.grade %></td><td><strong><%= getSubjectFinalGrade(subject) %></strong></td><td><%= getFinalGradePoint(subject) %></td><td><%= getSubjectRemark(subject) %></td></tr><% }) %>
             </tbody>
           </table>
         </div>
-
         <section class="classic-summary-strip">
-          <div class="classic-summary-row">
-            <span>GRADE POINT AVERAGE (GPA)</span>
-            <strong><%= overallGpaDisplay %></strong>
-          </div>
-          <div class="classic-summary-row">
-            <span>Result</span>
-            <strong><%= resultStatus %></strong>
-          </div>
+          <div class="classic-summary-row"><span>GRADE POINT AVERAGE (GPA)</span><strong><%= overallGpaDisplay %></strong></div>
+          <div class="classic-summary-row"><span>Result</span><strong><%= resultStatus %></strong></div>
         </section>
-
         <section class="print-sheet-footer classic-print-footer">
-          <div class="print-footer-meta classic-footer-meta">
-            <div class="print-meta-item">
-              <span>Issued Date</span>
-              <strong><%= issueDate %></strong>
-            </div>
-            <div class="print-meta-item">
-              <span>Exam</span>
-              <strong><%= result.examType %></strong>
-            </div>
-          </div>
+          <div class="print-footer-meta classic-footer-meta"><div class="print-meta-item"><span>Issued Date</span><strong><%= issueDate %></strong></div><div class="print-meta-item"><span>Exam</span><strong><%= result.examType %></strong></div></div>
           <div class="print-signatures classic-signatures">
-            <div class="print-sign-box">
-              <span class="print-sign-label">Checked By</span>
-              <div class="print-sign-line"></div>
-              <strong class="print-sign-name">Class Teacher</strong>
-            </div>
-            <div class="print-sign-box">
-              <span class="print-sign-label">Prepared By</span>
-              <div class="print-sign-line"></div>
-              <strong class="print-sign-name">Examination Section</strong>
-            </div>
-            <div class="print-sign-box">
-              <span class="print-sign-label">Approved By</span>
-              <div class="print-sign-line"></div>
-              <strong class="print-sign-name">Principal</strong>
-            </div>
+            <div class="print-sign-box"><span class="print-sign-label">Checked By</span><div class="print-sign-line"></div><strong class="print-sign-name">Class Teacher</strong></div>
+            <div class="print-sign-box"><span class="print-sign-label">Prepared By</span><div class="print-sign-line"></div><strong class="print-sign-name">Examination Section</strong></div>
+            <div class="print-sign-box"><span class="print-sign-label">Approved By</span><div class="print-sign-line"></div><strong class="print-sign-name">Principal</strong></div>
           </div>
         </section>
       </section>
 
       <div class="result-actions no-print">
         <a class="btn-ghost" href="/result">Search Another</a>
-        <button type="button" class="btn-primary" onclick="window.print()">Print Marksheet</button>
       </div>
       <% } %>
     </main>
@@ -214,18 +154,18 @@
         </div>
         <div>
           <h3>Address</h3>
-          <p>Mai Nagarpalika-4, Danabari, Sitali, Ilam</p>
+          <p data-school-info="address">Mai Nagarpalika-2, Danabari, Sitali, Ilam</p>
         </div>
         <div>
           <h3>Contact</h3>
-          <p>027-412005</p>
-          <p>Principal: 9843713487</p>
-          <p>kankaima75@gmail.com</p>
+          <p data-school-info="schoolPhone">027-412005</p>
+          <p>Principal: <span data-school-info="principalPhone">9843713487</span></p>
+          <p data-school-info="email">kankaima75@gmail.com</p>
         </div>
       </div>
       <div class="container footer-inner">
       <div class="footer-contact-strip">
-        <span>Email : kankaima75@gmail.com | Ph: 027-412005</span>
+        <span><a data-school-info="email" data-school-prefix="Email: " href="mailto:kankaima75@gmail.com">Email: kankaima75@gmail.com</a> | <a data-school-info="schoolPhone" data-school-prefix="Ph: " href="tel:027412005">Ph: 027-412005</a></span>
       </div>
       <div class="footer-social-strip">
         <a href="https://www.facebook.com/kankaimavi" target="_blank" rel="noopener noreferrer" aria-label="Facebook"><span class="social-icon">f</span>Facebook</a>
@@ -242,7 +182,7 @@
     </div>
   </footer>
 
-    <script src="/js/script.js?v=20260402galleryadmin2"></script>
+    <script src="/js/script.js?v=20261109resultnavfinal2"></script>
   </body>
 </html>
 

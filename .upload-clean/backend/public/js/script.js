@@ -1,3 +1,4 @@
+// Staged shared browser behavior for the result portal and admin pages.
 (function () {
   const PAGE_TRANSITION_SESSION_KEY = 'kankai:page-transition';
   const PAGE_TRANSITION_MAX_AGE_MS = 15000;
@@ -1078,7 +1079,7 @@
     }
 
     const MOBILE_BREAKPOINT = 980;
-    const CLOSE_DELAY_MS = 150;
+    const CLOSE_DELAY_MS = 220;
 
     function isMobileViewport() {
       return window.innerWidth <= MOBILE_BREAKPOINT;
@@ -1340,10 +1341,15 @@
       const selectedSection = normalizeTeacherSection(sectionFilter && 'value' in sectionFilter ? sectionFilter.value : '');
 
       return rows.filter((row) => {
-        const rowSection = normalizeTeacherSection(row.getAttribute('data-section') || row.textContent || '');
+        const rowSections = String(
+          row.getAttribute('data-section') || row.textContent || ''
+        )
+          .split(',')
+          .map(normalizeTeacherSection)
+          .filter(Boolean);
         const haystack = String(row.getAttribute('data-search-text') || row.textContent || '').toLowerCase();
         const matchesQuery = !query || haystack.includes(query);
-        const matchesSection = !selectedSection || rowSection === selectedSection;
+        const matchesSection = !selectedSection || rowSections.includes(selectedSection);
         return matchesQuery && matchesSection;
       });
     }
@@ -1415,14 +1421,14 @@
 
     if (searchInput instanceof HTMLInputElement) {
       searchInput.addEventListener('input', () => {
-        expanded = false;
+        expanded = Boolean(searchInput.value.trim() || (sectionFilter && sectionFilter.value));
         update();
       });
     }
 
     if (sectionFilter instanceof HTMLSelectElement) {
       sectionFilter.addEventListener('change', () => {
-        expanded = false;
+        expanded = Boolean(sectionFilter.value || (searchInput && searchInput.value.trim()));
         update();
       });
     }
@@ -1441,6 +1447,12 @@
     const departmentInput = form.querySelector('[data-teacher-department-select]');
     const sectionInput = form.querySelector('select[name="section"]');
     const positionInput = form.querySelector('[data-teacher-card-position]');
+    const facultyPositionInput = form.querySelector('[data-teacher-faculty-position]');
+    const facultyPositionField = form.querySelector('[data-teacher-faculty-position-field]');
+    const additionalSectionInput = form.querySelector('[data-teacher-additional-section]');
+    const administrativePositionInput = form.querySelector('[data-teacher-administrative-position]');
+    const administrativePositionField = form.querySelector('[data-teacher-administrative-position-field]');
+    const additionalSectionField = form.querySelector('[data-teacher-additional-section-field]');
     const qualificationInput = form.querySelector('input[name="qualification"]');
     const experienceInput = form.querySelector('input[name="experience"]');
     const emailInput = form.querySelector('input[name="email"]');
@@ -1461,6 +1473,12 @@
 
     function syncSectionOptions() {
       const isManagement = sectionInput instanceof HTMLSelectElement && sectionInput.value === 'management';
+      const isFaculty = sectionInput instanceof HTMLSelectElement && sectionInput.value === 'faculty';
+      const isAdministrative = sectionInput instanceof HTMLSelectElement && sectionInput.value === 'administrative';
+      const showAdministrativePosition =
+        isFaculty &&
+        additionalSectionInput instanceof HTMLInputElement &&
+        additionalSectionInput.checked;
       const managementRoles = ['Chairperson', 'Member', 'Member Secretary'];
       const staffRoles = [
         'Teacher',
@@ -1507,6 +1525,18 @@
       if (emailInput instanceof HTMLInputElement) emailInput.required = !isManagement;
       if (positionInput instanceof HTMLSelectElement) positionInput.required = isManagement;
       if (imagePathInput instanceof HTMLInputElement) imagePathInput.required = isManagement;
+      if (facultyPositionField instanceof HTMLElement) {
+        facultyPositionField.hidden = !isAdministrative;
+        facultyPositionField.style.display = isAdministrative ? '' : 'none';
+      }
+      if (additionalSectionField instanceof HTMLElement) {
+        additionalSectionField.hidden = !isFaculty;
+        additionalSectionField.style.display = isFaculty ? '' : 'none';
+      }
+      if (administrativePositionField instanceof HTMLElement) {
+        administrativePositionField.hidden = !showAdministrativePosition;
+        administrativePositionField.style.display = showAdministrativePosition ? '' : 'none';
+      }
       if (positionScope) positionScope.textContent = isManagement ? 'Management Committee' : 'Section';
       if (positionHelp) {
         positionHelp.textContent = isManagement
@@ -1594,7 +1624,34 @@
       });
     }
 
-    [nameInput, roleInput, qualificationInput, imagePathInput, departmentInput, sectionInput].forEach((input) => {
+    if (sectionInput instanceof HTMLSelectElement && positionInput instanceof HTMLSelectElement) {
+      sectionInput.addEventListener('change', () => {
+        positionInput.value = '';
+        if (sectionInput.value !== 'administrative' && facultyPositionInput instanceof HTMLSelectElement) {
+          facultyPositionInput.value = '';
+        }
+        syncSectionOptions();
+      });
+    }
+    if (additionalSectionInput instanceof HTMLInputElement) {
+      additionalSectionInput.addEventListener('change', () => {
+        if (!additionalSectionInput.checked && administrativePositionInput instanceof HTMLSelectElement) {
+          administrativePositionInput.value = '';
+        }
+        syncSectionOptions();
+      });
+    }
+
+    [
+      nameInput,
+      roleInput,
+      qualificationInput,
+      imagePathInput,
+      departmentInput,
+      sectionInput,
+      facultyPositionInput,
+      administrativePositionInput
+    ].forEach((input) => {
       if (!(input instanceof HTMLInputElement) && !(input instanceof HTMLSelectElement)) {
         return;
       }

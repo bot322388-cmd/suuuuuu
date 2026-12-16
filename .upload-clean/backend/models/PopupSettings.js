@@ -1,3 +1,4 @@
+// Staged JavaScript module for PopupSettings.
 const mongoose = require('mongoose');
 
 const PopupItemSchema = new mongoose.Schema(

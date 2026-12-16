@@ -1,3 +1,4 @@
+# Starts the local server using MongoDB connection values supplied at launch.
 param(
   [string]$MongoUri = "",
   [string]$MongoFallback = "",

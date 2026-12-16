@@ -1,3 +1,4 @@
+// Staged subject mark, grade, credit weighting, and result calculation helpers.
 const MIN_SUBJECTS = 6;
 const MAX_SUBJECTS = 9;
 

@@ -1,9 +1,10 @@
-const APP_SHELL_VERSION = "20260410-hybrid27";
+// Service worker for caching the public site shell and handling network requests.
+const APP_SHELL_VERSION = "20261215-home-gap-fix";
 const STATIC_CACHE = `kankai-static-${APP_SHELL_VERSION}`;
 const PAGE_CACHE = `kankai-pages-${APP_SHELL_VERSION}`;
 
 const CORE_ASSET_URLS = [
-  "/styles.css?v=20260410hybrid27",
+  "/styles.css?v=20261215home-gap-fix",
   "/script.js?v=20260410hybrid27",
   "/manifest.webmanifest?v=20260410hybrid27",
   "/photos/logo-round.png?v=20260227a"
