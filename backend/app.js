@@ -206,7 +206,9 @@ const adminPasswordResetCooldowns = new Map();
 const adminPasswordResetIpAttempts = new Map();
 const PRIMARY_MONGODB_URI = normalizeMongoUri(requireEnv('MONGODB_URI', 'Set MONGODB_URI to your MongoDB connection URI.'));
 const FALLBACK_MONGODB_URI = normalizeMongoUri(process.env.MONGODB_URI_FALLBACK || '');
-const PREFER_DIRECT_MONGODB_URI = !IS_PRODUCTION && Boolean(FALLBACK_MONGODB_URI);
+const PREFER_DIRECT_MONGODB_URI = Boolean(FALLBACK_MONGODB_URI) && (
+  !IS_PRODUCTION || String(process.env.MONGODB_PREFER_FALLBACK || 'false').trim().toLowerCase() === 'true'
+);
 const MONGODB_DB_NAME = process.env.MONGODB_DB_NAME || 'kankai_result_db';
 const MONGODB_STORAGE_LIMIT_BYTES = Math.max(
   1,
@@ -3238,7 +3240,9 @@ app.use(
   })
 );
 
-const SESSION_STORE_URI = FALLBACK_MONGODB_URI || PRIMARY_MONGODB_URI;
+const SESSION_STORE_URI = PREFER_DIRECT_MONGODB_URI
+  ? FALLBACK_MONGODB_URI
+  : PRIMARY_MONGODB_URI;
 
 const sessionStore = MongoStore.create({
   mongoUrl: SESSION_STORE_URI,
