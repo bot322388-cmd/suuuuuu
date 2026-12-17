@@ -27,6 +27,7 @@ Set these in cPanel's app environment; do not commit real secrets:
 
 - `NODE_ENV=production`
 - `MONGODB_URI`: MongoDB Atlas connection string, with URL-encoded special characters in the database password.
+- `MONGODB_URI_FALLBACK` is optional. When supplied, set `MONGODB_PREFER_FALLBACK=true` to prefer this direct connection in production; the app will use the same selected URI for database access and session storage.
 - `MONGODB_DB_NAME=kankai_result_db`
 - `SESSION_SECRET`: unique random secret (at least 32 random bytes).
 - `CLEAR_DB_SECRET`: a different unique random secret; this guards the destructive clear-database action.
